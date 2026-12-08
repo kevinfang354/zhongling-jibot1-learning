@@ -1,0 +1,11 @@
+# 数字孪生上位机（twin_server.py）核心依赖
+# 实机验证环境：Python 3.14 (Windows 11)
+mujoco==3.17.0
+pyserial==3.5
+pillow==13.0.0
+numpy==2.5.3
+
+# 说明：
+# - 上面是 MuJoCo 孪生 + 网页上位机直接需要的包。
+# - 原项目 Jibot1_Chessboard_Lab（视觉/棋盘）还需要 opencv-python、PySide6 等，
+#   依赖由原项目自己提供，本仓库不重复安装。
