@@ -1,0 +1,57 @@
+{
+  "port": "COM13",
+  "closed_loop": true,
+  "closed_loop_deadband": 4,
+  "closed_loop_max_attempts": 2,
+  "home_pose": [
+    1498,
+    2208,
+    2209,
+    834,
+    1498,
+    1228
+  ],
+  "axes": {
+    "000": {
+      "name": "底座",
+      "sign": -1,
+      "zero": 1500,
+      "ppd": 7.41
+    },
+    "001": {
+      "name": "肩关节",
+      "sign": 1,
+      "zero": 1500,
+      "ppd": 7.41
+    },
+    "002": {
+      "name": "肘关节",
+      "sign": 1,
+      "zero": 1500,
+      "ppd": 7.41
+    },
+    "003": {
+      "name": "腕俯仰",
+      "sign": 1,
+      "zero": 1500,
+      "ppd": 7.41
+    },
+    "004": {
+      "name": "腕旋转",
+      "sign": 1,
+      "zero": 1500,
+      "ppd": 8.54
+    },
+    "005": {
+      "name": "夹爪",
+      "sign": 1,
+      "zero": 1500,
+      "ppd": 7.41
+    }
+  },
+  "jaw": {
+    "open": 1240,
+    "closed": 1444,
+    "max_deg": 35.0
+  }
+}
