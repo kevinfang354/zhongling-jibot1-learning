@@ -1,5 +1,7 @@
 # 众灵科技机械臂学习历程 · Jibot1 数字孪生上位机
 
+> 仓库：<https://github.com/kevinfang354/zhongling-jibot1-learning>（Private）
+>
 > Jibot1 六轴总线舵机机械臂：MuJoCo 仿真 → 真机 → 数字孪生上位机。
 > 目标是把“仿真、真机控制、拖动示教、动作复现”放进同一个界面。
 
