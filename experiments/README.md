@@ -104,6 +104,12 @@ with record_run(experiment, ipv_reply, settings, points, tags) as tap:
 
 成功采集的 summary.vision 为 null，暂缺 vision.json，完整合同此时不通过。后续只可独占新建视觉文件。失败或中断保留原目录，禁止补采。离线用 `python -m unittest discover -s tests -p test_collect_e4.py` 注入假链路，合成目录与正式数据隔离。
 
+### E4 组装三步
+
+1. 在每个成功目录中保存五张侧视原图和 UTF-8 marks.json。按 [E4 标注字段](E4_重力下沉.md) 逐项确认并提供 span_mm、s、image、zero、upper、tip。组装器复用 measure_e4 计算比例和误差界，标注无需填模型高度。不得预写 vision.json。
+2. 逐目录执行 `python tools/e4_finalize.py <运行目录> <运行目录>/marks.json`。从 trace 取各时点肩肘腕中位数及其余三轴单读，调用 e4_fk。可指定 --calibration 或用 --fk 给出同批五帧 e4_fk 导出作一致性复核。先检查候选合同，再独占写入并回读。已有文件（含 null）、失败、确认缺失或校验报错均停查，保留全部原件。
+3. 最后一次可加 --analyze 检查完整 6–9 姿态并在 runs 所在基目录出表，或加 --out <独立目录> 指定表图位置。若未加，逐次校验后运行 `python -m experiments.analysis.e4`，检查 tables/E4_height.csv、同名 Markdown 与 figures/E4_height.svg。不能删掉失败目录凑批。
+
 ## 可观测性分析 C3
 
 运行 `python -m experiments.analysis.observability` 从 E0 重建 [C3 表](tables/C3_observability.md)和[推算说明](../docs/reviews/采样可观测性.md)。默认统计严格超过 100 ms 的间隔。可用 `--threshold 80 --fps 30 60 --out logs/c3` 在独立目录扫描。采到回读只表示时间覆盖，不能据此认定疑停或放行 E5。

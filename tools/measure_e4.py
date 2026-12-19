@@ -30,12 +30,20 @@ def measure(source):
     source = Path(source)
     root = source.resolve().parent
     data = loads(source.read_text("utf-8-sig"))
+    return from_marks(data, root)
+
+
+def from_marks(data, root, models=None):
     flags(data, *CHECKS)
     span = number(data["span_mm"])
     require(span > 0, "span_mm 须为正")
     frames = data["frames"]
     require(isinstance(frames, list) and tuple(f["s"] for f in frames) == TIMES
             and all(type(f["s"]) is int for f in frames), "时点须按 0/1/5/10/30 s 排列")
+    if models is not None:
+        require(len(models) == len(frames), "模型帧数不符")
+        frames = [dict(f, firmware_mm=m["firmware_mm"], cad_mm=m["cad_mm"])
+                  for f, m in zip(frames, models)]
     rows, seen = [], set()
     for f in frames:
         path = Path(f["image"])

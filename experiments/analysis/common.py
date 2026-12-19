@@ -136,7 +136,7 @@ def pairs(rows, groups, n):
     return list(buckets.values())
 
 
-def analyze(exp, name, measure, evaluate, base=BASE, draw=None):
+def analyze(exp, name, measure, evaluate, base=BASE, draw=None, *, out=None):
     runs = base / "runs"
     folders = sorted(p for p in [*(runs/exp).glob("*"), *runs.glob(exp+"-*")] if p.is_dir())
     rows, failures = [], []
@@ -181,7 +181,8 @@ def analyze(exp, name, measure, evaluate, base=BASE, draw=None):
         subset = [r for r in rows if str(r.get("group")) == group]
         report += f"{group} 失败或无效率 {sum(r['status']=='失败' for r in subset)/len(subset):.1%}。"
     report += detail + f"。逐次来源见 [{name}.csv]({name}.csv)。\n"
-    table = base / "tables"
+    dest = base if out is None else out
+    table = dest / "tables"
     table.mkdir(parents=True, exist_ok=True)
     fields = list(dict.fromkeys(k for row in rows for k in row)) or ["run_id", "status", "reason"]
     with (table / (name+".csv")).open("w", encoding="utf8", newline="") as f:
@@ -190,7 +191,7 @@ def analyze(exp, name, measure, evaluate, base=BASE, draw=None):
         writer.writerows(rows)
     (table / (name+".md")).write_text(report, encoding="utf8")
     if draw:
-        draw(base, valid)
+        draw(dest, valid)
     return ok, report
 
 

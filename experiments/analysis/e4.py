@@ -68,8 +68,8 @@ def draw(base, rows):
     (dest/"E4_height.svg").write_text("\n".join(svg+["</svg>"]), encoding="utf8")
 
 
-def run(base=BASE):
-    return analyze("E4", "E4_height", measure, evaluate, base, draw)
+def run(base=BASE, *, out=None):
+    return analyze("E4", "E4_height", measure, evaluate, base, draw, out=out)
 
 
 if __name__ == "__main__":
