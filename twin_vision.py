@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 import deepseek_advice
+import hold_guard
 import route_template
 from sparse_board import SparseBoard
 
@@ -406,6 +407,7 @@ class VisionStation:
             if not plan or plan["id"]!=plan_id or self.busy or self.hover_mark:
                 raise ValueError("请在试悬停前先重新定位预览。")
             self.reviewed_plan(plan["cell"],simulate=True)
+            hold_guard.require(p["pulses"] for p in plan["points"])
             self.simulation=(time.monotonic(),plan)
 
     def simulated_pose(self,now,opened):
@@ -500,6 +502,7 @@ class VisionStation:
             self.clear_hover()
             plan = route_template.choose_plan(
                 self.saved, board, self.sparse, cell, target["grid"], template=template or None)
+            hold_guard.require(p["pulses"] for p in plan["points"])
             self.plan_seq += 1
             plan.update({
                 "id": f"{cell}:{self.plan_seq}", "cell": cell, "grid": list(target["grid"]),

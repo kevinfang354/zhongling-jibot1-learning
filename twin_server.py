@@ -824,6 +824,9 @@ class Bridge(threading.Thread):
                     del self.corrections[axis]
                     continue
             duration = max(180, min(600, abs(error) * 12))
+            if not self._safe_target({axis: corrected}):
+                self.corrections.clear()
+                return
             self.device.reset_input_buffer()
             self.device.write(f"#{axis:03d}P{corrected:04d}T{duration:04d}!".encode("ascii"))
             if axis == 0:
@@ -868,6 +871,15 @@ class Bridge(threading.Thread):
         # 下一圈马上查一次：运动中会立刻回 @BUS_BUSY!，不占时间；运动结束就能拿到实测。
         self.base_counter = self.base_every
 
+    def _safe_target(self, updates):
+        try:
+            current = {j: self._read_axis(j) for j in hold_guard.PITCH}
+            hold_guard.require([current, {**current, **updates}])
+            return True
+        except ValueError as error:
+            self.state.add_log(str(error), "warn")
+            return False
+
     def _move(self, axis: int, pulse: int, duration: int) -> None:
         if self.device is None:
             self.state.add_log("未连接，忽略动作", "warn")
@@ -881,6 +893,8 @@ class Bridge(threading.Thread):
         self._watch()
         pulse = max(500, min(2500, int(pulse)))
         duration = max(20, min(9999, int(duration)))
+        if not self._safe_target({axis: pulse}):
+            return
         frame = f"#{axis:03d}P{pulse:04d}T{duration:04d}!".encode("ascii")
         self.device.reset_input_buffer()
         self.device.write(frame)
@@ -909,6 +923,8 @@ class Bridge(threading.Thread):
         if not (isinstance(home, list) and len(home) == 6):
             home = list(DEFAULT_POSE)
         home = [int(max(500, min(2500, pulse))) for pulse in home]
+        if not self._safe_target(dict(enumerate(home))):
+            return
         self._send_pose_group(dict(enumerate(home)), 2500)
         self._start_base_motion(home[0], 2500)
         self._watch(home,"复位",3.2)
@@ -1249,6 +1265,7 @@ class Bridge(threading.Thread):
         current = self._read_all()
         if any(current.get(axis) is None for axis in range(5)):
             raise ValueError("复位前读不到 000–004 的完整位置，本次未发动作。")
+        hold_guard.require([current, home])
         values = {axis: home[axis] for axis in range(5)}
         # 2500 ms made the slow old base stop short of a small target; 8 ms/P
         # with a 900 ms floor tracks it better and is still gentle.
@@ -1393,6 +1410,7 @@ class Bridge(threading.Thread):
 
     def _start_route_release(self):
         self._check_vision_idle()
+        hold_guard.require([self._read_all()])
         jaw = self.state.settings["jaw"]
         self.vision.clear_hover()
         self.vision.set_task("正在张开夹爪。", True)
@@ -1574,6 +1592,7 @@ class Bridge(threading.Thread):
                     points, events = native_replay.plan(self.last_recording)
             elif firmware:
                 points = (board_flow.prepare_smooth if smooth else board_flow.prepare)(self.last_recording)
+                board_flow.check_cubic(points)
                 if smooth and self._probe_ip() != 2:
                     self.state.add_log("柔顺模式需要 IP2，未下发动作。", "warn")
                     return
@@ -1582,6 +1601,8 @@ class Bridge(threading.Thread):
                     return
             else:
                 points = teach_motion.continuous_plan(self.last_recording, float(speed), calibration=self.calibration)
+            if native:
+                native_replay.check_events(points[0][1], events)
             issue = hold_guard.warning(p for _,p in points)
             if issue:
                 raise ValueError(issue)
@@ -1646,7 +1667,11 @@ class Bridge(threading.Thread):
         if now < pb["t0"]:
             return
         if pb["phase"] == "upload":
-            frame, ack = next(pb["packets"])
+            try:
+                frame, ack = next(pb["packets"])
+            except (ValueError, StopIteration) as error:
+                self._cancel_playback(f"上传预检失败：{error}")
+                return
             if ack not in self._query(frame, .11, False):
                 self._cancel_playback("STM32 未确认插补数据，已取消")
                 return

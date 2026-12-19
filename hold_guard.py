@@ -2,9 +2,7 @@
 import math
 from validate_model import firmware_tip
 
-FLOOR_MM = 18.0
-DROP_MM = 4.0
-SPAN_MM = 2.0
+from safety_params import FLOOR_MM, DROP_MM, SPAN_MM
 PITCH = (1, 2, 3)
 
 
@@ -27,6 +25,8 @@ def warning(path):
                 p = [1500]+[last[i]+(pose[i]-last[i])*k/n for i in PITCH]
                 low = min(low, z(p))
         last = pose
+    if last is None:
+        return "缺少可检查的路径"
     if low < FLOOR_MM:
         return f"模型最低 Z {low:.1f} mm，低于预留值 {FLOOR_MM:g} mm，已拦截。请抬高低点重新示教"
     return ""
@@ -48,3 +48,9 @@ def metrics(ref, samples):
         reason = "关节偏差较大"
     return dict(dz=round(dz,2), span=round(span,2), dp=dp, reason=reason,
                 text=f"模型 ΔZ {dz:+.1f} mm · 波动 {span:.1f} mm · 肩/肘/腕 {dp[0]:+d}/{dp[1]:+d}/{dp[2]:+d} P")
+
+
+def require(path):
+    issue = warning(path)
+    if issue:
+        raise ValueError(issue)

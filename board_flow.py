@@ -2,6 +2,7 @@
 from binascii import crc_hqx
 import numpy as np
 import teach_motion as motion
+import hold_guard
 
 
 def _checked(body):
@@ -47,9 +48,34 @@ def _cubic_limits(t,poses):
     return [[int(at),v.tolist()] for at,v in zip(np.r_[0,np.cumsum(ms)],poses)]
 
 
+def check_cubic(points):
+    """用板端同样的保形斜率检查段内姿态，线性检查仍保留。"""
+    t, q = map(np.asarray, zip(*points))
+    h = np.diff(t)[:, None]
+    if np.any(h <= 0):
+        raise ValueError("板上时间必须递增")
+    q = q[:, 1:4].astype(float)
+    sec = np.diff(q, axis=0) / h
+    m = np.zeros_like(q)
+    l, r = h[:-1], h[1:]
+    a, b = sec[:-1], sec[1:]
+    np.divide(3*(l+r)*a*b, (2*r+l)*b+(r+2*l)*a, out=m[1:-1], where=a*b>0)
+    path = [[1500, *q[0]]]
+    for i, (dt,) in enumerate(h):
+        u = np.linspace(0, 1, int(np.ceil(dt/10))+1)[1:, None]
+        v = 1-u
+        samples = (q[i] + (q[i+1]-q[i])*u*u*(3-2*u)
+                   + dt*u*v*(v*m[i]-u*m[i+1]))
+        path.extend([1500, *p] for p in samples)
+    hold_guard.require(path)
+
+
 def packets(points):
     if not 2 <= len(points) <= 192:
         raise ValueError("插补点数无效")
+    points = [(t, tuple(p)) for t, p in points]
+    hold_guard.require(p for _, p in points)
+    check_cubic(points)
     yield _checked(f"$IPB{len(points):03d}".encode()), b"@IPB!"
     digest = 0xffff
     prev = 0
@@ -156,6 +182,7 @@ def prepare_smooth(recording, *, merge_base=True):
     blend=_blend(t,q)
     # Re-check the exact same cubic extrema, with no reduction in move durations.
     final=_cubic_limits(t,blend)
+    hold_guard.require(p for _, p in final)
     return _base_runs(final) if merge_base else final
 
 

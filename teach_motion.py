@@ -3,9 +3,9 @@ import math
 import axis_calib
 import numpy as np
 
-# Conservative initial tuning in P/s and P/s², not measured servo specifications.
-RATE = np.array([200., 320., 320., 280., 300., 220.])
-ACCEL = np.array([500., 720., 720., 620., 700., 500.])
+import hold_guard
+from safety_params import RATE, ACCEL
+
 HOLD = np.array([3, 3, 3, 3, 3, 2])
 MAX_FILTER = np.array([4., 4., 4., 4., 4., 0.])
 
@@ -21,6 +21,7 @@ def plan(points, speed, *, calibration=None):
             or not np.isfinite(t).all() or (raw < 500).any() or (raw > 2500).any()
             or (dt <= 0).any() or (dt > 900).any()):
         raise ValueError("示教数据异常或存在超过 900 ms 的采样空档，请重新示教")
+    hold_guard.require(raw)
     # A time-weighted symmetric filter leaves constant velocity ramps unchanged.
     # Do not anticipate a movement during a hold, or smooth away gripper events.
     poses = raw.copy()
@@ -42,6 +43,7 @@ def plan(points, speed, *, calibration=None):
 
 
 def _retime(poses, dt, speed):
+    hold_guard.require(poses)
     delta = np.diff(poses, axis=0)
     # Same duration for all moving axes. Axis 000 needs at least 300 ms.
     seconds = np.maximum(dt / (1000*speed), np.where(delta[:, 0] != 0, .300, .120))

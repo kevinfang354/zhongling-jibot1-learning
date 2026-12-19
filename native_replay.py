@@ -1,5 +1,6 @@
 """Experimental long servo ramps. No I/O, no change to the recorded positions."""
 import numpy as np
+import hold_guard
 import board_flow
 import teach_motion
 
@@ -62,6 +63,24 @@ def plan(recording):
         raise ValueError("没有可复现的运动")
     if any(b[0]-a[0] < BASE_LEAD_MS for a,b in zip(events,events[1:])):
         raise ValueError("帧间隔不足，已取消")
+    check_events(points[0][1], events)
     return points, events
+
+
+def check_events(start, events):
+    # 各轴长段可以跨过别轴换段点，按时间合并重建实际下发的分段直线。
+    lanes = {j: [(0, start[j])] for j in hold_guard.PITCH}
+    for at, group in events:
+        for j, target, duration in group:
+            if j in lanes:
+                lane = lanes[j]
+                if at < lane[-1][0]:
+                    raise ValueError("长段重叠")
+                if at > lane[-1][0]:
+                    lane.append((at, lane[-1][1]))
+                lane.append((at+duration, target))
+    t = sorted({at for lane in lanes.values() for at, _ in lane})
+    samples = np.column_stack([np.interp(t, *zip(*lane)) for lane in lanes.values()])
+    hold_guard.require([1500, *row] for row in samples)
 
 

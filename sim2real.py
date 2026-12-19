@@ -285,7 +285,22 @@ class Sim2Real:
         for axis in moving:
             if measured.get(axis) is None:
                 raise Abort(f"{axis:03d} 未读到位置，不能作为跟随起点。")
+        import hold_guard
         self.active = True
+        self._sim_angles(measured, self.targets[0])
+        poses = []
+        for index, row in enumerate(self.targets):
+            pose = dict(measured)
+            for j in moving:
+                try:
+                    pose[j] = self.axis_map.pulse(j, float(row[j]))
+                except ValueError as error:
+                    raise Abort(f"路点 {index + 1} 的 {j:03d}：{error}") from error
+            poses.append(pose)
+        try:
+            hold_guard.require([measured, *poses])
+        except ValueError as error:
+            raise Abort(str(error)) from error
         if self.on_start is not None:
             self.on_start(measured)
         self.say("实测起点 P " + " ".join(f"{axis:03d}={measured.get(axis)}" for axis in AXES))
@@ -297,12 +312,7 @@ class Sim2Real:
             if self._cancelled():
                 raise Abort("已按用户请求停止。")
             angles = self.targets[index]
-            target_pulses = {}
-            for axis in moving:
-                try:
-                    target_pulses[axis] = self.axis_map.pulse(axis, float(angles[axis]))
-                except ValueError as error:
-                    raise Abort(f"路点 {index + 1} 的 {axis:03d}：{error}") from error
+            target_pulses = {axis: poses[index][axis] for axis in moving}
             sim_now = self._sim_angles(measured, self.targets[0])
             if np.abs(angles - sim_now).max() > 1e-6:
                 segment = segment_report(self.scene, sim_now, angles, options.policy)
@@ -314,6 +324,10 @@ class Sim2Real:
             if moves:
                 durations = {axis: move_duration(abs(pulse - measured[axis]), options)
                              for axis, pulse in moves.items()}
+                try:
+                    hold_guard.require([measured, {**measured, **moves}])
+                except ValueError as error:
+                    raise Abort(str(error)) from error
                 self.send(moves, durations)
                 self._loop(max(durations.values()) / 1000 + options.settle_s)
                 first = self.read(AXES)

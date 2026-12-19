@@ -29,6 +29,7 @@ import jibot_live
 import jibot_simulator
 import mujoco
 import numpy as np
+import hold_guard
 
 from console import enable_utf8_console
 from jibot1_vision import ArmLink
@@ -411,6 +412,17 @@ class ExecuteSession:
             if self.phase == "read_start":
                 positions = self.reader.tick(self.link.write, now)
                 if positions is not None:
+                    try:
+                        hold_guard.require([positions])
+                        q = np.array([positions[j] for j in RETURN_AXES] + [1500, 1500])
+                        path = [q]
+                        for step in self.steps:
+                            q, _ = jibot_simulator.Simulation.targets(None, step, q)
+                            path.append(q)
+                        hold_guard.require(path)
+                    except (ValueError, KeyError) as error:
+                        self._finish(f"路径预检失败：{error}", ok=False)
+                        return
                     if self.on_start is not None:
                         self.on_start(positions)
                     self._begin_steps(now)
@@ -518,7 +530,9 @@ class JogLink:
             return False
         self.axis, self.pending = int(axis), (int(delta_pulses), int(duration_ms))
         self.link.clear()
-        self._read_position(now)
+        axes = tuple(dict.fromkeys((*hold_guard.PITCH, self.axis)))
+        self.reader.start(self.link.write, now, axes=axes, diagnostic_retry=self.axis == 0,
+                          verified_axis000=True)
         self.phase = "read"
         self._say(f"正在读取 {self.axis:03d} 的当前位置…")
         return True
@@ -668,6 +682,14 @@ class JogLink:
             if self.phase == "read":
                 positions = self.reader.tick(self.link.write, now)
                 if positions is not None:
+                    try:
+                        if not 500 <= positions[self.axis] + self.pending[0] <= 2500:
+                            raise ValueError("目标超出舵机范围 500–2500")
+                        hold_guard.require([positions, {**positions, self.axis:
+                                             positions[self.axis] + self.pending[0]}])
+                    except (ValueError, TypeError, KeyError) as error:
+                        self._report(False, f"点动预检失败：{error}")
+                        return
                     self._send(now, positions[self.axis])
             elif self.phase == "send":
                 if self.echo_seen:

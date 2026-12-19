@@ -43,4 +43,4 @@ class Calib(unittest.TestCase):
             with patch('twin_server.time.monotonic', return_value=at):
                 b._store_pulse(3, 1500)
                 b._service_corrections()
-        self.assertEqual(b.device.frames, [b'#003P1506T0180!'])
+        self.assertEqual([f for f in b.device.frames if b"PRAD" not in f], [b'#003P1506T0180!'])
