@@ -7,10 +7,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
+import hold_guard  # noqa: E402
 import route_template  # noqa: E402
 import twin_server  # noqa: E402
 from sparse_board import SparseBoard  # noqa: E402
@@ -106,9 +108,10 @@ class RouteTranslationTest(unittest.TestCase):
 
     def test_low_original_fixture_blocked_before_preview(self):
         self.make_route(0)
-        for cell, grid in [("C3", self.template_grid), ("E4", [4.5, 3.5])]:
-            with self.assertRaisesRegex(ValueError, "模型最低"):
-                route_template.choose_plan({"9x12/C3": self.route}, self.board, self.sparse, cell, grid)
+        with patch.object(hold_guard, "FLOOR_GUARD", True):
+            for cell, grid in [("C3", self.template_grid), ("E4", [4.5, 3.5])]:
+                with self.assertRaisesRegex(ValueError, "模型最低"):
+                    route_template.choose_plan({"9x12/C3": self.route}, self.board, self.sparse, cell, grid)
 
     def test_route_at_its_own_cell_is_reproduced(self):
         plan = route_template.choose_plan(

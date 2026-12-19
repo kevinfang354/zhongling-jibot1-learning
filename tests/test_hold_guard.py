@@ -17,11 +17,22 @@ class Guard(unittest.TestCase):
 
     def test_play_block(self):
         self.b.last_recording = [[0, REF], [3000,LOW]]
-        for mode in [{},{"firmware":True},{"native":True},{"firmware":True,"smooth":True}]:
-            self.b._start_playback(**mode)
-            self.assertIsNone(self.b.playback)
-            self.assertIn("模型最低",self.s.log[-1]["text"])
+        with patch.object(guard, "FLOOR_GUARD", True):
+            for mode in [{},{"firmware":True},{"native":True},{"firmware":True,"smooth":True}]:
+                self.b._start_playback(**mode)
+                self.assertIsNone(self.b.playback)
+                self.assertIn("模型最低",self.s.log[-1]["text"])
         self.b.device.write.assert_not_called()
+
+    def test_height_floor_cancelled_by_default(self):
+        self.assertFalse(guard.FLOOR_GUARD)
+        self.assertEqual(guard.warning([REF, LOW]), "")
+        self.b.last_recording = [[0, REF], [300, LOW]]
+        self.b._start_playback()
+        self.assertIsNotNone(self.b.playback)
+        check = guard.metrics(REF, [LOW])
+        self.assertNotIn("模型高度不足", check["reason"])
+        self.assertIn("模型下偏超限", check["reason"])
 
     def test_hold(self):
         self.b._watch(REF,"悬停")

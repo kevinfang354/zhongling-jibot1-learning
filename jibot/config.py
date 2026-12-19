@@ -5,6 +5,8 @@ from pathlib import Path
 import numpy as np
 
 FLOOR_MM = 18.0
+# 2026-12-19 应用户要求取消平台操作的高度下限拦截；FLOOR_MM 仅保留给 E4 测高与论文校验。
+FLOOR_GUARD = False
 DROP_MM = 4.0
 SPAN_MM = 2.0
 RATE = np.array([200., 320., 320., 280., 300., 220.])

@@ -176,12 +176,15 @@ let replayChosen = false;
 let replayInitialized = false;
 function renderReplayMode() {
   const mode = $("#replaySpeed");
+  const stream = mode.value === "stream";
   const native = mode.value === "native";
   const smooth = mode.value === "smooth";
   const board = smooth || mode.value === "ip1";
-  $("#replayBtnText").textContent = state.playing ? "停止复现" : native ? "长段复现" : smooth ? "柔顺复现" : board ? "板上复现" : "电脑复现";
+  $("#replayBtnText").textContent = state.playing ? "停止复现" : stream ? "平滑复现" : native ? "长段复现" : smooth ? "柔顺复现" : board ? "板上复现" : "电脑复现";
   mode.disabled = state.playing;
-  mode.title = native ? "电脑定时下发较长的位置指令，运行中分轴读取，仅供空载对照。" : smooth ? "IP2 柔顺插补，缩短首尾等待，保留中间停留。需先确认路径。" : board ? "STM32 板上插补，速度上限 0.5×，最多 192 点" : "电脑分段下发，速度上限 " + mode.value + "×";
+  const tier = $("#streamTier");
+  if (tier) { tier.hidden = !stream; tier.disabled = state.playing; }
+  mode.title = stream ? "平滑连续：弧长圆滑路径 + S 曲线起停 + 分块严格首尾相接下发，参数档可调，舵机变差时降档。" : native ? "电脑定时下发较长的位置指令，运行中分轴读取，仅供空载对照。" : smooth ? "IP2 柔顺插补，缩短首尾等待，保留中间停留。需先确认路径。" : board ? "STM32 板上插补，速度上限 0.5×，最多 192 点" : "电脑分段下发，速度上限 " + mode.value + "×";
 }
 function updateReplayMode(data) {
   const mode = $("#replaySpeed");
@@ -196,6 +199,11 @@ function updateReplayMode(data) {
     opt.hidden = !data.smooth_profile;
     opt.disabled = !preferSmooth;
   }
+  const streamOption = mode.querySelector('option[value="stream"]');
+  if (streamOption) {
+    streamOption.hidden = !data.stream_profile;
+    streamOption.disabled = !data.stream_profile;
+  }
   if (!data.connected && !state.playing) {
     replayInitialized = false;
     if (["native","smooth"].includes(mode.value)) {mode.value = "ip1"; replayChosen = false;}
@@ -205,7 +213,8 @@ function updateReplayMode(data) {
     replayInitialized = true;
     const version = [...(data.log || [])].reverse().find(row =>
       /已识别 IP|未检测到 IP|握手 AAA|已断开串口/.test(row.text));
-    if (preferSmooth && state.savedPoints <= 192 && opt) mode.value = "smooth";
+    if (data.stream_profile && streamOption) mode.value = "stream";
+    else if (preferSmooth && state.savedPoints <= 192 && opt) mode.value = "smooth";
     else if ((data.ip_version || (location.port === "8766" && version?.text.includes("已识别 IP2 板上插补固件"))) &&
         state.savedPoints <= 192) mode.value = "ip1";
   }
@@ -213,7 +222,7 @@ function updateReplayMode(data) {
   const summary = $("#replaySummary");
   if (!summary) return;
   const last = data.endpoint ? {text:data.endpoint} : [...(data.log || [])].reverse().find(row =>
-    /^(示教复现完成|终点偏差超限|已停止复现|已断开串口|STM32 插补 ·|连贯复现 ·)/.test(row.text));
+    /^(示教复现完成|终点偏差超限|已停止复现|已断开串口|STM32 插补 ·|连贯复现 ·|平滑连续)/.test(row.text));
   if (data.endpoint?.startsWith("复现中止") && state.connected && !state.playing && !state.teaching) {
     summary.hidden = false;
     summary.style.color = "#ffbc75";
@@ -512,23 +521,28 @@ async function onReplayClick() {
     toast("还没有示教记录：先拖动示教一次", "warn");
     return;
   }
-  const native = $("#replaySpeed").value === "native";
-  const smooth = $("#replaySpeed").value === "smooth";
-  const board = smooth || $("#replaySpeed").value === "ip1";
+  const modeValue = $("#replaySpeed").value;
+  const stream = modeValue === "stream";
+  const native = modeValue === "native";
+  const smooth = modeValue === "smooth";
+  const board = smooth || modeValue === "ip1";
+  const tier = ($("#streamTier") && $("#streamTier").value) || "standard";
   if ((board || native) && state.savedPoints > 192) {
     toast("板上插补最多 192 点。请分段示教或手动选择电脑模式。", "warn");
     return;
   }
-  const speed = (board || native) ? .5 : Number($("#replaySpeed").value) || 1;
+  const speed = (board || native) ? .5 : Number(modeValue) || 1;
+  if (stream && !confirm(`平滑连续复现（${({standard:"标准档", degraded:"降档", fragile:"脆弱档"})[tier] || tier}）将先直达示教起点，短暂停留后按圆滑路径连续复现：去除手抖折角（最多偏离示教轨迹约 3 P），S 曲线起停，指令同轴严格首尾相接不打断舵机。请确认空载、回起点和全程净空、手已移开且可随时断电。执行中可按 Esc 停止。`)) return;
   if (smooth && !confirm("将先直达示教起点，再运行 IP2 柔顺插补。首尾空等缩短至最多约 0.5 秒，运动可能比原先更早开始。保留中途停留，局部调整关节轨迹。请确认空载、回起点和全程净空、手已移开且可随时断电。执行中显示计划位置，可按 Esc 停止。")) return;
   if (native && !confirm("仅做空载对照。电脑先将机械臂移到示教起点，再按较长的舵机指令复现，首尾等待缩短，夹爪仍会开合。此模式不使用板上心跳，电脑断联时已发动作仍可能继续。请确认夹爪空载、全程与桌面和障碍物有间隙、手已移开，能够随时切断动力。确认后开始。")) return;
-  if (!native && !smooth && !confirm(`${board ? "STM32 板上插补（需 IP1 或 IP2 固件，执行时显示计划位置）。" : "电脑分段复现（未启用板上插补）。"}将先直达示教起点，再连贯复现 ${state.savedPoints} 点。速度上限 ${speed}×，预计至少 ${(state.savedSeconds/speed).toFixed(1)} 秒，另计回位和限速。请确认空载、回起点和复现全程净空、手已移开且可随时断电。`)) return;
+  if (!stream && !native && !smooth && !confirm(`${board ? "STM32 板上插补（需 IP1 或 IP2 固件，执行时显示计划位置）。" : "电脑分段复现（未启用板上插补）。"}将先直达示教起点，再连贯复现 ${state.savedPoints} 点。速度上限 ${speed}×，预计至少 ${(state.savedSeconds/speed).toFixed(1)} 秒，另计回位和限速。请确认空载、回起点和复现全程净空、手已移开且可随时断电。`)) return;
   try {
-    if (native) await api("/api/teach/native", {confirmed:true, unloaded:true});
+    if (stream) await api("/api/teach/stream", {confirmed: true, tier});
+    else if (native) await api("/api/teach/native", {confirmed:true, unloaded:true});
     else if (smooth) await api("/api/teach/smooth", {confirmed: true});
     else if (board) await api("/api/teach/board", {confirmed: true});
     else await api("/api/teach/replay", { speed, confirmed: true });
-    toast(native ? "已请求电脑长段对照，观察运行日志" : smooth ? "已请求 IP2 柔顺插补，请查看运行日志" : board ? "已请求 STM32 板上插补，请查看运行日志" : "已请求电脑分段复现，请查看运行日志", "info", 3800);
+    toast(stream ? "已请求平滑连续复现，请查看运行日志" : native ? "已请求电脑长段对照，观察运行日志" : smooth ? "已请求 IP2 柔顺插补，请查看运行日志" : board ? "已请求 STM32 板上插补，请查看运行日志" : "已请求电脑分段复现，请查看运行日志", "info", 3800);
     setTimeout(poll, 500);
   } catch (error) {
     toast(error.message, "error");

@@ -6,6 +6,7 @@
 <title>Jibot1 Digital Twin</title>
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/endpoint.css">
+<link rel="stylesheet" href="/report.css">
 </head>
 <body>
 <div class="ambient"></div>
@@ -60,6 +61,7 @@
     <button class="btn active" id="twinTab" aria-pressed="true">数字孪生</button>
     <button class="btn" id="visionTab" aria-pressed="false">视觉抓取</button>
     <button class="btn" id="checkTab" aria-pressed="false">实时核验 · 终点复核</button>
+    <button class="btn" id="reportTab" aria-pressed="false">实验 · 报告</button>
     <button class="btn small ghost" id="lpToggle" aria-pressed="true">收起相机小窗</button>
   </nav>
 
@@ -97,6 +99,47 @@
       <details><summary>怎样标记指尖？</summary><p>顶视自动匹配夹爪外形，粉圈为估计位置。只作观察，不能用于自动微调。未匹配时可手动标点。</p><p>定格后点两侧指尖上同一对特征，顺序不限。也可在指尖背面各贴一个圆形亮粉点，两个点都要朝上、清楚可见，避开夹持面。自动识别后先检查黄点是否正确。点错再点可重新选。</p>
         <p>青圈到黄点是相对示教参考的像素变化。单目无法独立测高度。微调仅作模型估算，需要本次四点标定和稳定双粉点。发生遮挡、夹爪姿态改变或两路不符时请重新核对。</p></details>
     </section>
+  </main>
+
+  <main class="workspace report-workspace" id="reportWorkspace" hidden>
+    <div class="report-main">
+      <div class="report-head">
+        <div>
+          <h2>实验 · 报告</h2>
+          <p id="reportMeta">只读展示 experiments/ 与 docs/ 的现有产物；不连接串口、不下发指令。</p>
+        </div>
+        <button class="btn" id="reportRefresh">刷新</button>
+      </div>
+      <p class="report-stats" id="reportStats"></p>
+      <p class="report-status" id="reportStatus" role="status"></p>
+
+      <section class="report-block" id="reportFiguresBlock" hidden>
+        <h3>图</h3>
+        <div class="report-figures" id="reportFigures"></div>
+      </section>
+
+      <section class="report-block">
+        <h3>数据表</h3>
+        <div class="report-tables" id="reportTables"></div>
+        <p class="report-empty" id="reportTablesEmpty" hidden>还没有数据表（experiments/tables/ 为空）。</p>
+      </section>
+
+      <section class="report-block">
+        <h3>运行目录</h3>
+        <p class="report-empty" id="reportRunsEmpty" hidden>还没有真实运行目录（experiments/runs/ 为空）。</p>
+        <div class="report-table-scroll" id="reportRunsWrap" hidden>
+          <table class="report-runs" id="reportRuns">
+            <thead><tr><th>实验</th><th>run_id</th><th>状态</th><th>合同校验</th><th>侧视/视觉</th><th>原因</th></tr></thead>
+            <tbody id="reportRunsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="report-block">
+        <h3>论文表与文档</h3>
+        <div class="report-lists" id="reportPaper"></div>
+      </section>
+    </div>
   </main>
 
   <main class="workspace" id="twinWorkspace">
@@ -159,14 +202,20 @@
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 6.5v11l9-5.5-9-5.5z" fill="currentColor"/></svg>
           <span id="replayBtnText">电脑复现</span>
         </button>
-        <select style="width:114px" id="replaySpeed" class="speed-select" title="连贯复现的速度上限。大幅动作会自动放慢。" aria-label="复现模式与速度上限">
-          <option value="0.5" selected>电脑 0.5×</option>
+        <select style="width:114px" id="replaySpeed" class="speed-select" title="平滑连续：去噪路径 + S 曲线 + 分块非抢占下发。" aria-label="复现模式与速度上限">
+          <option value="stream" selected>平滑连续</option>
           <option value="smooth" hidden disabled>柔顺插补 0.5×</option>
           <option value="native" hidden disabled>长段对照 0.5×</option>
           <option value="ip1">板上插补 0.5×</option>
+          <option value="0.5">电脑 0.5×</option>
           <option value="0.75">电脑 0.75×</option>
           <option value="1">电脑 1×</option>
           <option value="1.5">电脑 1.5×</option>
+        </select>
+        <select style="width:82px" id="streamTier" class="speed-select" title="平滑参数档：标准=当前舵机；降档/脆弱=舵机变差时减小速度与加速度、加长分块、放宽死区。" aria-label="平滑参数档" hidden>
+          <option value="standard" selected>标准档</option>
+          <option value="degraded">降档</option>
+          <option value="fragile">脆弱档</option>
         </select>
         <span id="replaySummary" hidden style="flex:1 0 100%;font-size:11px;line-height:1.55;font-variant-numeric:tabular-nums"></span>
         <span id="holdInfo" role="status" style="flex:1 0 100%;font-size:12px;line-height:1.6" hidden></span>
@@ -388,5 +437,6 @@
 <script src="/live_pair.js"></script>
 <script src="/vision.js"></script>
 <script src="/endpoint.js"></script>
+<script src="/report.js"></script>
 </body>
 </html>

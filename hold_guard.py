@@ -2,8 +2,12 @@
 import math
 from validate_model import firmware_tip
 
-from safety_params import FLOOR_MM, DROP_MM, SPAN_MM
+from safety_params import FLOOR_MM, FLOOR_GUARD, DROP_MM, SPAN_MM
 PITCH = (1, 2, 3)
+
+
+def height_floor_enabled() -> bool:
+    return bool(FLOOR_GUARD)
 
 
 def z(p):
@@ -27,7 +31,7 @@ def warning(path):
         last = pose
     if last is None:
         return "缺少可检查的路径"
-    if low < FLOOR_MM:
+    if FLOOR_GUARD and low < FLOOR_MM:
         return f"模型最低 Z {low:.1f} mm，低于预留值 {FLOOR_MM:g} mm，已拦截。请抬高低点重新示教"
     return ""
 
@@ -38,7 +42,7 @@ def metrics(ref, samples):
     span = max(heights)-min(heights)
     dp = [samples[-1][i]-ref[i] for i in PITCH]
     reason = ""
-    if min(heights) < FLOOR_MM:
+    if height_floor_enabled() and min(heights) < FLOOR_MM:
         reason = "模型高度不足"
     elif min(heights)-z(ref) < -DROP_MM:
         reason = "模型下偏超限"

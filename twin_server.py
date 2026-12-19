@@ -22,12 +22,14 @@ import webbrowser
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 from jaw_kinematics import JawKinematics
 import teach_motion
 import board_flow
 import native_replay
+import smooth_motion
 import axis_calib
 from jibot import config, playback, protocol
 from jibot.config import DEFAULT_POSE, SETTINGS_FILE, default_settings
@@ -50,6 +52,7 @@ from endpoint_check import EndpointCheck
 import hold_guard
 from validate_model import firmware_tip  # noqa: E402
 import vlm_agent  # noqa: E402
+import twin_report  # noqa: E402
 
 def axis_tolerance(axis):
     return AXIS_TOLERANCE.get(axis, POSE_TOLERANCE)
@@ -93,6 +96,7 @@ class SharedState:
         self.last_endpoint = None
         self.checked_end = None
         self.native_active = False
+        self.stream_active = False
         self.native_trace = deque(maxlen=6000)
         self.pulses = {axis: DEFAULT_POSE[axis] for axis in range(6)}
         self.pulse_time = {axis: 0.0 for axis in range(6)}   # 该轴最近一次回读的时刻
@@ -155,7 +159,9 @@ class SharedState:
             return {
                 "board_target": self.board_target is not None,
                 "native_profile": True, "native_active": self.native_active,
-                "smooth_profile": True, "ip_version": self.ip_version if self.connected else 0,
+                "smooth_profile": True, "stream_profile": True,
+                "stream_active": self.stream_active, "stream_tiers": list(smooth_motion.TIERS),
+                "ip_version": self.ip_version if self.connected else 0,
                 "endpoint": self.last_endpoint,
                 "run_left": max(0., self.run_end-time.monotonic()) if self.run_end else None,
                 "connected": self.connected, "teaching": self.teaching,
@@ -254,9 +260,10 @@ class Bridge(threading.Thread):
             if kind != "settings":
                 with self.state.lock:
                     self.state.checked_end = None
-            if (self.playback and (self.playback.get("firmware") or self.playback.get("native"))
+            if (self.playback and (self.playback.get("firmware") or self.playback.get("native")
+                                   or self.playback.get("stream"))
                     and kind not in ("stop", "disconnect", "replay_stop")):
-                self.state.add_log("板上插补中，请先停止复现", "warn")
+                self.state.add_log("平滑连续复现中，请先停止复现" if self.playback.get("stream") else "板上插补中，请先停止复现", "warn")
                 continue
             if self.vision_job is not None and kind not in ("stop", "disconnect"):
                 self.state.add_log("视觉取物正在运行，请先停止任务。", "warn")
@@ -312,7 +319,7 @@ class Bridge(threading.Thread):
                     self.vision.set_task(str(error))
                     self.state.add_log(str(error), "warn")
             elif kind == "replay":
-                self._start_playback(float(kw.get("speed", 1.0)), kw.get("firmware", False), kw.get("smooth", False), kw.get("native", False), kw.get("trial"))
+                self._start_playback(float(kw.get("speed", 1.0)), kw.get("firmware", False), kw.get("smooth", False), kw.get("native", False), kw.get("trial"), kw.get("stream", False), kw.get("tier"))
             elif kind == "replay_stop":
                 self._cancel_playback("用户停止")
             elif kind == "settings":
@@ -1508,7 +1515,8 @@ class Bridge(threading.Thread):
     trial_lab = None  # 仅历史 FakeSerial 回归注入，HTTP 不开放旧实验。
     calibration = None
 
-    def _start_playback(self, speed: float = 1.0, firmware=False, smooth=False, native=False, trial=None) -> None:
+    def _start_playback(self, speed: float = 1.0, firmware=False, smooth=False, native=False, trial=None,
+                        stream=False, tier=None) -> None:
         if self.device is None or self.state.teaching or self.playback or self.vision_home_watch:
             self.state.add_log("请先连接并结束示教、复位或复现。", "warn")
             return
@@ -1517,10 +1525,15 @@ class Bridge(threading.Thread):
             if issue:
                 raise ValueError(issue)
             events = []
+            info = None
             if trial and (self.trial_lab is None or not native or self.state.port!="COM13" or self.corrections or
                           self.state.record_active or self.state.base_motion is not None):
                 raise ValueError("请等待 COM13 处于空闲，停止示教、复位及校正")
-            if native:
+            if stream:
+                if firmware or smooth or native or trial:
+                    raise ValueError("平滑连续与其他复现方式互斥")
+                points, events, info = playback.plan(self.last_recording, "stream", tier=tier)
+            elif native:
                 if firmware or smooth or self._probe_ip()!=2:
                     self.state.add_log("长段对照需要 IP2，未发送动作", "warn")
                     return
@@ -1529,6 +1542,7 @@ class Bridge(threading.Thread):
                     points, events = self.trial_lab.approved_plan(self.last_recording, trial)
                 else:
                     points, events, _ = playback.plan(self.last_recording, "native")
+                info = dict(duration_ms=points[-1][0])
             elif firmware:
                 points, _, _ = playback.plan(self.last_recording, "board_ip2" if smooth else "board_ip1")
                 if smooth and self._probe_ip() != 2:
@@ -1542,6 +1556,9 @@ class Bridge(threading.Thread):
                                              calibration=self.calibration)
             if native:
                 native_replay.check_events(points[0][1], events)
+            if stream:
+                start0 = [int(x) for x in self.last_recording[0][1]]
+                smooth_motion.check_events(start0, events, smooth_motion.load_params(tier=tier))
             issue = hold_guard.warning(p for _,p in points)
             if issue:
                 raise ValueError(issue)
@@ -1552,7 +1569,10 @@ class Bridge(threading.Thread):
         self.corrections.clear()
         self.fast_until = 0.0
         self.playback = {
-            "firmware": firmware, "smooth": smooth, "native": native, "events": events, "trial": trial,
+            "firmware": firmware, "smooth": smooth, "native": native, "stream": stream, "tier": tier,
+            "events": events, "trial": trial, "info": info,
+            "duration_ms": int((info or {}).get("duration_ms", points[-1][0])),
+            "late_abort": float(((info or {}).get("params") or {}).get("late_abort_ms", 35)) / 1000.0,
             "nominal_end": list(self.last_recording[-1][1]),
             "points": points, "index": 1, "phase": "preflight", "measured": [],
             "t0": time.monotonic(), "read_after": 0., "poll_axis": 1, "misses": 0, "late_ms": 0,
@@ -1560,10 +1580,16 @@ class Bridge(threading.Thread):
         with self.state.lock:
             self.state.playing = True
             self.state.native_active = native
-            if native:
+            self.state.stream_active = stream
+            if native or stream:
                 self.state.native_trace.clear()
             self.state.run_end = None
             self.state.last_endpoint = None
+        if stream:
+            self.state.add_log(
+                f"平滑连续（{info.get('tier')} 档） · {info['events']} 个发送时刻 · {info['chunks']} 块指令 · "
+                f"计划共 {info['duration_ms']/1000:.1f} 秒（另计回起点）")
+            return
         moves = sum(a[1] != b[1] for a,b in zip(points, points[1:]))
         hold_ms = sum(b[0]-a[0] for a,b in zip(points, points[1:]) if a[1] == b[1])
         mode = ("STM32 柔顺插补" if smooth else "STM32 插补") if firmware else "电脑长段对照" if native else "连贯复现"
@@ -1583,6 +1609,7 @@ class Bridge(threading.Thread):
             self.state.board_target = None
             self.state.run_end = None
             self.state.native_active = False
+            self.state.stream_active = False
             self.state.last_endpoint = "复现中止，未取得完整终点数据"
             self.state.base_motion = None
         self._send(b"$DST!")
@@ -1660,8 +1687,8 @@ class Bridge(threading.Thread):
             if event is None:
                 pb.update(phase="finish", t0=now+.45, measured=[], checks=[])
                 return
-            if now - due > .035:
-                self._cancel_playback("电脑长段调度超时，停止后续动作")
+            if now - due > pb.get("late_abort", .035):
+                self._cancel_playback("平滑连续调度超时，停止后续动作" if pb.get("stream") else "电脑长段调度超时，停止后续动作")
                 return
             if now < pb["quiet"]:
                 return
@@ -1713,14 +1740,14 @@ class Bridge(threading.Thread):
                 self._cancel_playback("肘轴连续偏离计划超过 95 P，停止标定")
                 return
         if pb["misses"]>=3 or pb["axis_miss"][axis]>=3:
-            self._cancel_playback("长段对照回读连续失败")
+            self._cancel_playback("平滑连续回读连续失败" if pb.get("stream") else "长段对照回读连续失败")
 
     def _service_playback(self) -> None:
         pb = self.playback
         if pb is None or self.device is None:
             return
         now = time.monotonic()
-        if pb["phase"]=="native":
+        if pb["phase"] in ("native", "stream"):
             self._native_tick(pb,now)
             return
         if pb["phase"] in ("upload", "board"):
@@ -1771,7 +1798,7 @@ class Bridge(threading.Thread):
                 self._play_segment(pb, measured, start, duration)
                 pb.update(phase="start", measured=[], t0=pb["t0"] + .35)
                 return
-            if phase == "finish" and (pb["firmware"] or pb.get("native")):
+            if phase == "finish" and (pb["firmware"] or pb.get("native") or pb.get("stream")):
                 # At most one read per poll. Allow stop/disconnect between samples.
                 pb["checks"].append(measured.copy())
                 if len(pb["checks"]) < 3:
@@ -1788,6 +1815,44 @@ class Bridge(threading.Thread):
             errors = [v - p for v, p in zip(measured, target)]
             report = " ".join(f"{i:03d}={err:+d}" for i, err in enumerate(errors))
             bad = any(abs(err) > axis_tolerance(i) for i, err in enumerate(errors))
+            if phase == "finish" and pb.get("stream") and bad:
+                cfg = (pb.get("info") or {}).get("params") or {}
+                if pb.get("fix_done", 0) < int(cfg.get("fix_rounds", 0)):
+                    fix = smooth_motion.endpoint_fix(measured, target, cfg)
+                    if fix:
+                        try:
+                            issue = hold_guard.warning([measured, target])
+                            if issue:
+                                raise ValueError(issue)
+                        except ValueError as error:
+                            self._cancel_playback(str(error))
+                            return
+                        wait_ms = 0
+                        stamp = round((time.monotonic() - pb.get("epoch", time.monotonic())) * 1000)
+                        for axis, pulse, duration in fix:
+                            if axis == 0:
+                                duration = max(smooth_motion.BASE_MIN_MS, duration)
+                            if not self._safe_target({axis: pulse}):
+                                self._cancel_playback("终点补发目标超出关节范围")
+                                return
+                            self.device.reset_input_buffer()
+                            self._write(protocol.position(axis, pulse, duration).encode("ascii"))
+                            if axis == 0:
+                                self._start_base_motion(pulse, duration)
+                            with self.state.lock:
+                                self.state.native_trace.append([stamp, "target", axis, pulse, duration])
+                            time.sleep(0.03)
+                            wait_ms = max(wait_ms, duration)
+                        pb["fix_done"] = pb.get("fix_done", 0) + 1
+                        now = time.monotonic()
+                        pb.update(phase="finish", measured=[], checks=[],
+                                  t0=now + wait_ms / 1000.0 + .45,
+                                  read_after=now + wait_ms / 1000.0 + .12,
+                                  poll_axis=1, misses=0)
+                        self.state.add_log("终点闭环补发 %d 次（误差 %s）· %s · %.1f 秒后复核" % (
+                            pb["fix_done"], report, " ".join(f"{a:03d}→{p}/{d}ms" for a, p, d in fix),
+                            wait_ms / 1000.0))
+                        return
             if phase == "start":
                 if bad or (pb.get("trial") and abs(errors[2])>8):
                     self._cancel_playback("起点偏差过大，实测减目标 P · " + report)
@@ -1797,15 +1862,21 @@ class Bridge(threading.Thread):
                     self._cancel_playback(check["reason"]+" · "+check["text"])
                     return
                 self.state.add_log("起点核对通过，实测减目标 P · " + report)
-                if pb.get("native"):
+                if pb.get("native") or pb.get("stream"):
                     if pb.get("trial"):
                         pb["start_errors"]=errors
                         pb["elbow_ref"]=([x[0] for x in points],[x[1][2] for x in points])
-                    until=now+(points[-1][0]+native_replay.BASE_LEAD_MS)/1000.
-                    pb.update(phase="native",epoch=now,until=until,quiet=now,sent=0,axis_miss=[0]*6)
+                    if pb.get("stream"):
+                        until=now+(pb["duration_ms"]+smooth_motion.BASE_LEAD_MS)/1000.
+                        pb.update(phase="stream",epoch=now,until=until,quiet=now,sent=0,axis_miss=[0]*6)
+                        label=f"平滑连续（{pb.get('tier')} 档）"
+                    else:
+                        until=now+(points[-1][0]+native_replay.BASE_LEAD_MS)/1000.
+                        pb.update(phase="native",epoch=now,until=until,quiet=now,sent=0,axis_miss=[0]*6)
+                        label="电脑长段对照"
                     with self.state.lock:
                         self.state.run_end=until
-                    self.state.add_log(f"电脑长段对照 · {len(pb['events'])} 个发送时刻 · 运行中分轴回读")
+                    self.state.add_log(f"{label} · {len(pb['events'])} 个发送时刻 · 运行中分轴回读")
                 elif pb["firmware"]:
                     pb.update(phase="upload", packets=board_flow.packets(points), t0=now)
                 else:
@@ -1821,6 +1892,7 @@ class Bridge(threading.Thread):
                 self.state.playing = False
                 self.state.run_end = None
                 self.state.native_active = False
+                self.state.stream_active = False
                 self.state.last_endpoint = ("终点偏差超限" if bad else "示教复现完成") + "，实测减目标 P · " + report
                 self.state.checked_end = (time.monotonic(), list(measured))
             if not pb["firmware"]:
@@ -2268,6 +2340,19 @@ class Handler(BaseHTTPRequestHandler):
                      for p in sorted(list_ports.comports(), key=lambda p: p.device)]
             self._json({"ports": ports, "preferred": self.state.settings.get("port", "")})
             return
+        if path == "/api/report":
+            self._json(twin_report.snapshot(BASE))
+            return
+        if path == "/api/smooth":
+            query = parse_qs(urlparse(self.path).query)
+            tier = (query.get("tier") or [None])[0] or None
+            try:
+                _, _, info = playback.plan(self.bridge.last_recording, "stream", tier=tier)
+            except ValueError as error:
+                self._json({"ok": False, "error": str(error)}, status=400)
+                return
+            self._json(dict(info, ok=True))
+            return
         self._static(path)
 
     def _static(self, path: str) -> None:
@@ -2368,6 +2453,14 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("confirmed") is not True:
                     raise ValueError("请先确认整条路径和首尾停留调整。")
                 self.bridge.submit("replay", speed=.5, firmware=True, smooth=True)
+                self._json({"ok": True})
+            elif path == "/api/teach/stream":
+                if body.get("confirmed") is not True:
+                    raise ValueError("请先确认空载、路径净空和首尾等待调整。")
+                tier = body.get("tier") or "standard"
+                if tier not in smooth_motion.TIERS:
+                    raise ValueError(f"未知平滑参数档：{tier}")
+                self.bridge.submit("replay", speed=1.0, stream=True, tier=tier)
                 self._json({"ok": True})
             elif path == "/api/teach/board":
                 if body.get("confirmed") is not True:
