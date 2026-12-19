@@ -15,7 +15,6 @@ import argparse
 import io
 import json
 import math
-import re
 import sys
 import threading
 import time
@@ -30,6 +29,9 @@ import teach_motion
 import board_flow
 import native_replay
 import axis_calib
+from jibot import config, playback, protocol
+from jibot.config import DEFAULT_POSE, SETTINGS_FILE, default_settings
+from jibot.protocol import AXIS_NAMES, AXIS_TOLERANCE, BASE_RE, BUS_HEX_RE, PRAD_RE
 
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
@@ -49,12 +51,6 @@ import hold_guard
 from validate_model import firmware_tip  # noqa: E402
 import vlm_agent  # noqa: E402
 
-# 003 (wrist pitch) has visible backlash/deadband on this arm: a uniform 18 P
-# check aborts otherwise normal routes, while the additive closed loop makes it
-# worse (834 -> 875 -> corrected 793 -> 784).  Give each axis its own window.
-AXIS_TOLERANCE = {0: 24, 1: 18, 2: 18, 3: 30, 4: 24, 5: 60}
-
-
 def axis_tolerance(axis):
     return AXIS_TOLERANCE.get(axis, POSE_TOLERANCE)
 
@@ -64,15 +60,12 @@ def axis_settle(axis):
 import deepseek_advice  # noqa: E402
 
 UI_DIR = BASE / "twin_ui"
-SETTINGS_FILE = BASE / "twin_settings.json"
 RENDER_W, RENDER_H = 1100, 700
 JPEG_QUALITY = 82
 HTTP_PORT = 8765
 RECORD_INTERVAL_MS = 100
 RECORDING_FILE = BASE / "teach_recording.json"
 
-AXIS_NAMES = ("底座", "肩关节", "肘关节", "腕俯仰", "腕旋转", "夹爪")
-DEFAULT_POSE = (1500, 2200, 2200, 850, 1500, 1500)
 # 总线舵机单轴回读实测约 7 ms；底座 000 只能走 $BUS 诊断，回包约 120 ms。
 PRAD_TIMEOUT = 0.12
 BUS_TIMEOUT = 0.40
@@ -80,69 +73,12 @@ BASE_EVERY_IDLE = 9     # 底座不动时，每 9 圈读一次，把带宽让给
 BASE_EVERY_MOVING = 2   # 底座一动就每 2 圈读一次
 BASE_EVERY_START = 6
 
-PRAD_RE = re.compile(r"#(\d{3})P(\d{4})!")
-BUS_HEX_RE = re.compile(rb"@BUS:000:TX=1:RX=\d+:ERR=00:MS=\d+:HEX=([0-9A-Fa-f]+)!")
-BASE_RE = re.compile(rb"(?:#000P|@000P-P)(\d{4})!")
-
-
-def default_settings() -> dict:
-    return {
-        "port": "",
-        "closed_loop": True,          # 到位后用回读值补偿误差
-        "closed_loop_deadband": 4,    # P，残差不超过它就不再补偿
-        "closed_loop_max_attempts": 2,
-        "closed_loop_skip": [3],      # 003 腕俯仰有回差，闭环补发会越补越偏
-        "home_pose": list(DEFAULT_POSE),   # 可保存的蜷缩/默认姿态
-        "axes": {
-            "000": {"name": "底座", "sign": -1, "zero": 1500, "ppd": 7.41},
-            "001": {"name": "肩关节", "sign": 1, "zero": 1500, "ppd": 7.41},
-            "002": {"name": "肘关节", "sign": 1, "zero": 1500, "ppd": 7.41},
-            "003": {"name": "腕俯仰", "sign": 1, "zero": 1500, "ppd": 7.41},
-            "004": {"name": "腕旋转", "sign": 1, "zero": 1500, "ppd": 8.54},
-            "005": {"name": "夹爪", "sign": 1, "zero": 1500, "ppd": 7.41},
-        },
-        "jaw": {"open": 1240, "closed": 1444, "max_deg": 35.0,
-                "grip": 1384, "squeeze": 8},
-    }
-
-
 def load_settings() -> dict:
-    settings = default_settings()
-    if SETTINGS_FILE.is_file():
-        try:
-            saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            saved = {}
-        if isinstance(saved, dict):
-            for axis, values in saved.get("axes", {}).items():
-                if axis in settings["axes"] and isinstance(values, dict):
-                    settings["axes"][axis].update(
-                        {k: values[k] for k in ("sign", "zero", "ppd") if k in values})
-            for key in ("open", "closed", "grip", "squeeze", "max_deg"):
-                if key in saved.get("jaw", {}):
-                    settings["jaw"][key] = saved["jaw"][key]
-            if isinstance(saved.get("port"), str):
-                settings["port"] = saved["port"]
-            if isinstance(saved.get("closed_loop"), bool):
-                settings["closed_loop"] = saved["closed_loop"]
-            for key, low, high in (("closed_loop_deadband", 0, 60),
-                                   ("closed_loop_max_attempts", 0, 5)):
-                if isinstance(saved.get(key), (int, float)):
-                    settings[key] = int(max(low, min(high, saved[key])))
-            skip = saved.get("closed_loop_skip")
-            if isinstance(skip, list):
-                settings["closed_loop_skip"] = sorted({
-                    int(axis) for axis in skip
-                    if isinstance(axis, (int, float)) and 0 <= axis <= 5})
-            home = saved.get("home_pose")
-            if isinstance(home, list) and len(home) == 6:
-                settings["home_pose"] = [
-                    int(max(500, min(2500, value))) for value in home]
-    return settings
+    return config.load_settings(SETTINGS_FILE)
 
 
 def save_settings(settings: dict) -> None:
-    SETTINGS_FILE.write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
+    config.save_settings(settings, SETTINGS_FILE)
 
 
 class SharedState:
@@ -450,8 +386,8 @@ class Bridge(threading.Thread):
             self.state.add_log("000 未得到有效位置，请在空闲时重试回读", "warn")
 
     def _probe_ip(self):
-        reply = self._query(b"$IPV!", .20, False)
-        self.ip_version = 2 if b"@IPV2!" in reply else 1 if b"@IPV1!" in reply else 0
+        reply = self._query(protocol.IPV, .20, False)
+        self.ip_version = protocol.ip_version(reply)
         with self.state.lock:
             self.state.ip_version = self.ip_version
         return self.ip_version
@@ -514,7 +450,7 @@ class Bridge(threading.Thread):
         """把多条 # 指令包进 {} 一次发出，避免固件 uart1_get_ok 忙时丢帧。"""
         if self.device is None or not frames:
             return
-        self.device.write(("{" + "".join(frames) + "}").encode("ascii"))
+        self.device.write(protocol.group(frames))
 
     def _send_pose_group(self, values, duration: int) -> None:
         """Send 000 alone, then 001-005 as one group after a short frame gap.
@@ -530,12 +466,12 @@ class Bridge(threading.Thread):
             # A slow 1500 ms ramp for a 30 P move leaves the old 000 servo
             # inside its dead zone.  Scale its time to the distance.
             base_duration = max(300, min(int(duration), 6 * abs(values[0] - current)))
-            self._send(f"#000P{values[0]:04d}T{base_duration:04d}!".encode("ascii"))
+            self._send(protocol.position(0, values[0], base_duration).encode("ascii"))
             time.sleep(0.03)
             values = {axis: pulse for axis, pulse in values.items() if axis}
         if not values:
             return
-        frames = [f"#{axis:03d}P{pulse:04d}T{duration:04d}!" for axis, pulse in values.items()]
+        frames = [protocol.position(axis, pulse, duration) for axis, pulse in values.items()]
         if len(frames) == 1:
             self._send(frames[0].encode("ascii"))
         else:
@@ -585,22 +521,15 @@ class Bridge(threading.Thread):
                 self.state.base_moving_until = now + 0.6
 
     def _read_axis(self, axis: int, timeout=PRAD_TIMEOUT) -> int | None:
-        buf = self._query(f"#{axis:03d}PRAD!".encode("ascii"), timeout)
-        match = re.search(rf"#{axis:03d}P(\d{{4}})!".encode("ascii"), buf)
-        pulse = int(match.group(1)) if match else None
+        buf = self._query(protocol.prad(axis), timeout)
+        pulse = protocol.read_value(axis, buf)
         with self.state.lock:
             self.state.ok[axis] = pulse is not None
         if pulse is not None:
             self._store_pulse(axis, pulse)
         return pulse
 
-    @staticmethod
-    def _base_value(raw):
-        for found in BASE_RE.finditer(raw):
-            pulse = int(found.group(1))
-            if 500 <= pulse <= 2500:
-                return pulse
-        return None
+    _base_value = staticmethod(protocol.base_value)
 
     def _read_base(self) -> int | None:
         started = time.monotonic()
@@ -828,7 +757,7 @@ class Bridge(threading.Thread):
                 self.corrections.clear()
                 return
             self.device.reset_input_buffer()
-            self.device.write(f"#{axis:03d}P{corrected:04d}T{duration:04d}!".encode("ascii"))
+            self.device.write(protocol.position(axis, corrected, duration).encode("ascii"))
             if axis == 0:
                 self._start_base_motion(corrected, duration)
             item["attempts"] += 1
@@ -895,7 +824,7 @@ class Bridge(threading.Thread):
         duration = max(20, min(9999, int(duration)))
         if not self._safe_target({axis: pulse}):
             return
-        frame = f"#{axis:03d}P{pulse:04d}T{duration:04d}!".encode("ascii")
+        frame = protocol.position(axis, pulse, duration).encode("ascii")
         self.device.reset_input_buffer()
         self.device.write(frame)
         # 不预写目标值：画面只显示实测位置，避免“先跳到目标再跳回来”。
@@ -1535,7 +1464,7 @@ class Bridge(threading.Thread):
         if stage["phase"] == "pre":
             contact = jaw if jaw <= stage["pre"] - 6 else None
             second = min(closed, jaw + squeeze) if contact is not None else closed
-            self._send(f"#005P{second:04d}T0400!".encode("ascii"))
+            self._send(protocol.position(5, second, 400).encode("ascii"))
             stage.update(phase="settle", second=second, contact=contact)
             job["due"] = time.monotonic() + 0.4
             self.vision.set_task(f"{job['cell']} · 软夹 P{second}", True)
@@ -1583,10 +1512,9 @@ class Bridge(threading.Thread):
                     profile, shift, _ = trial
                     points, events = self.trial_lab.approved_plan(self.last_recording, trial)
                 else:
-                    points, events = native_replay.plan(self.last_recording)
+                    points, events, _ = playback.plan(self.last_recording, "native")
             elif firmware:
-                points = (board_flow.prepare_smooth if smooth else board_flow.prepare)(self.last_recording)
-                board_flow.check_cubic(points)
+                points, _, _ = playback.plan(self.last_recording, "board_ip2" if smooth else "board_ip1")
                 if smooth and self._probe_ip() != 2:
                     self.state.add_log("柔顺模式需要 IP2，未下发动作。", "warn")
                     return
@@ -1594,7 +1522,8 @@ class Bridge(threading.Thread):
                     self.state.add_log("未检测到 IP1 或 IP2 插补固件，未回位或复现。请先刷入新版，或选普通倍率。", "warn")
                     return
             else:
-                points = teach_motion.continuous_plan(self.last_recording, float(speed), calibration=self.calibration)
+                points, _, _ = playback.plan(self.last_recording, "group", speed=float(speed),
+                                             calibration=self.calibration)
             if native:
                 native_replay.check_events(points[0][1], events)
             issue = hold_guard.warning(p for _,p in points)
@@ -1646,7 +1575,7 @@ class Bridge(threading.Thread):
         changed = {i: p for i, p in enumerate(target) if p != previous[i]}
         if 0 in changed:
             base = changed.pop(0)
-            self._send(f"#000P{base:04d}T{duration:04d}!".encode("ascii"))
+            self._send(protocol.position(0, base, duration).encode("ascii"))
             self._start_base_motion(base, duration)
             time.sleep(0.03)
         if changed:
@@ -1669,7 +1598,7 @@ class Bridge(threading.Thread):
             if ack not in self._query(frame, .11, False):
                 self._cancel_playback("STM32 未确认插补数据，已取消")
                 return
-            if ack == b"@IPGO!":
+            if ack == protocol.IP_GO:
                 pb.update(phase="board", deadline=now+pb["points"][-1][0]/1000.+1.0)
                 with self.state.lock:
                     self.state.board_target = pb["points"][0][1]
@@ -1679,20 +1608,20 @@ class Bridge(threading.Thread):
         if now > pb["deadline"]:
             self._cancel_playback("板上执行超时")
             return
-        reply = self._query(b"$IPQ!", .105, False)
+        reply = self._query(protocol.IPQ, .105, False)
         if b"@IPDONE!" in reply:
             pb.update(phase="finish", measured=[], t0=time.monotonic()+.45, checks=[])
             self.state.add_log("板上运行结束，正在核对终点，请稍候")
             with self.state.lock:
                 self.state.board_target = None
             return
-        match = re.search(rb"@IPR:([0-9]{24})!", reply)
-        if not match:
-            self._cancel_playback("板上插补中断或状态丢失，请核对实物")
+        try:
+            pose = protocol.ip_target(reply)
+        except ValueError as error:
+            self._cancel_playback(str(error))
             return
-        pose = [int(match[1][i:i+4]) for i in range(0,24,4)]
-        if not all(500 <= x <= 2500 for x in pose):
-            self._cancel_playback("STM32 返回无效目标")
+        if pose is None:
+            self._cancel_playback("板上插补中断或状态丢失，请核对实物")
             return
         with self.state.lock:
             self.state.board_target = pose
@@ -1718,7 +1647,7 @@ class Bridge(threading.Thread):
                 return
             if now < pb["quiet"]:
                 return
-            frames=[f"#{axis:03d}P{pulse:04d}T{dt:04d}!" for axis,pulse,dt in event[1]]
+            frames=[protocol.position(axis, pulse, dt) for axis,pulse,dt in event[1]]
             if len(frames)==1:
                 self._send(frames[0].encode("ascii"))
             else:
@@ -1928,32 +1857,7 @@ class Bridge(threading.Thread):
 
     def _apply_settings(self, settings: dict) -> None:
         with self.state.lock:
-            for axis, values in settings.get("axes", {}).items():
-                if axis in self.state.settings["axes"]:
-                    for key in ("sign", "zero", "ppd"):
-                        if key in values:
-                            value = values[key]
-                            if key == "sign":
-                                value = 1 if value >= 0 else -1
-                            elif key == "zero":
-                                value = int(max(500, min(2500, value)))
-                            else:
-                                value = float(max(0.5, min(50.0, value)))
-                            self.state.settings["axes"][axis][key] = value
-            jaw = settings.get("jaw", {})
-            for key in ("open", "closed"):
-                if key in jaw:
-                    self.state.settings["jaw"][key] = int(max(500, min(2500, jaw[key])))
-            if "max_deg" in jaw:
-                self.state.settings["jaw"]["max_deg"] = float(max(5, min(80, jaw["max_deg"])))
-            if "closed_loop" in settings:
-                self.state.settings["closed_loop"] = bool(settings["closed_loop"])
-            if "closed_loop_deadband" in settings:
-                self.state.settings["closed_loop_deadband"] = int(
-                    max(0, min(60, settings["closed_loop_deadband"])))
-            if "closed_loop_max_attempts" in settings:
-                self.state.settings["closed_loop_max_attempts"] = int(
-                    max(0, min(5, settings["closed_loop_max_attempts"])))
+            config.apply_settings(self.state.settings, settings)
             settings_copy = json.loads(json.dumps(self.state.settings))
         if not self.state.settings.get("closed_loop", True):
             self.corrections.clear()

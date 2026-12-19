@@ -4,10 +4,7 @@ import axis_calib
 import numpy as np
 
 import hold_guard
-from safety_params import RATE, ACCEL
-
-HOLD = np.array([3, 3, 3, 3, 3, 2])
-MAX_FILTER = np.array([4., 4., 4., 4., 4., 0.])
+from jibot.config import RATE, ACCEL, HOLD, MAX_FILTER
 
 
 def plan(points, speed, *, calibration=None):
