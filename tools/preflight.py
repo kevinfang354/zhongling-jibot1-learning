@@ -75,24 +75,30 @@ def query(link, frame):
     return reply
 
 
-def inspect(link):
+def version(link):
     reply = query(link, protocol.IPV)
     require(reply in (b"@IPV1!", b"@IPV2!"), "IPV 回包不符")
-    values = []
-    for axis in range(6):
-        if axis == 0 and reply == b"@IPV1!":
-            match = protocol.BUS_HEX_RE.fullmatch(query(link, BUS))
-            require(match is not None, "000 诊断失败")
-            raw = bytes.fromhex(match[1].decode("ascii"))
-            value = protocol.base_value(raw)
-        else:
-            raw = query(link, protocol.prad(axis))
-            value = protocol.read_value(axis, raw)
-            require(value is not None and raw == f"#{axis:03d}P{value:04d}!".encode(),
-                    f"{axis:03d} 回包无效")
-        require(value is not None and 500 <= value <= 2500, f"{axis:03d} 回读无效或越界")
-        values.append(value)
-    return reply.decode(), values
+    return reply.decode()
+
+
+def read_axis(link, axis, ipv):
+    if axis == 0 and ipv == "@IPV1!":
+        match = protocol.BUS_HEX_RE.fullmatch(query(link, BUS))
+        require(match is not None, "000 诊断失败")
+        raw = bytes.fromhex(match[1].decode("ascii"))
+        value = protocol.base_value(raw)
+    else:
+        raw = query(link, protocol.prad(axis))
+        value = protocol.read_value(axis, raw)
+        require(value is not None and raw == f"#{axis:03d}P{value:04d}!".encode(),
+                f"{axis:03d} 回包无效")
+    require(value is not None and 500 <= value <= 2500, f"{axis:03d} 回读无效或越界")
+    return value
+
+
+def inspect(link):
+    ipv = version(link)
+    return ipv, [read_axis(link, axis, ipv) for axis in range(6)]
 
 
 def open_link(port):

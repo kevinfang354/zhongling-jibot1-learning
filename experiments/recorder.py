@@ -37,11 +37,22 @@ class Recorder:
 
     @classmethod
     def start_run(cls, experiment, ipv, settings, recording, tags, root=None):
+        if not ipv or not tags or not settings or not recording:
+            raise ValueError('缺固件回包、标签、设置或录制')
+        return cls._create(experiment, ipv, settings, recording, tags, root)
+
+    @classmethod
+    def failed_start(cls, experiment, settings, recording, tags, reason, root=None):
+        """连接或版本核对失败时没有可信 IPV，只允许直接归档失败。"""
+        run = cls._create(experiment, None, settings, recording, tags, root)
+        run.finish(dict(status="failed", estop=None, safety_ok=None, reason=reason))
+        return run.path
+
+    @classmethod
+    def _create(cls, experiment, ipv, settings, recording, tags, root):
         git = lambda *args: subprocess.check_output(['git', *args], cwd=BASE, text=True).strip()
         now = datetime.now(timezone.utc)
         key = f"{experiment}-{now:%Y%m%dT%H%M%S}-{uuid4().hex[:8]}"
-        if not ipv or not tags or not settings or not recording:
-            raise ValueError('缺固件回包、标签、设置或录制')
         meta = dict(experiment=experiment, commit=git('rev-parse', 'HEAD'),
                     dirty=bool(git('status', '--porcelain')), ipv=ipv, settings=settings,
                     recording_sha256=digest(recording), started_at=now.isoformat(), tags=tags)
@@ -66,10 +77,14 @@ class Recorder:
         self.seq += 1
         self.last = t
 
-    def finish(self, summary, vision=None):
+    def finish(self, summary, vision=None, *, defer_vision=False):
         if self.closed:
             raise ValueError('不可覆盖已归档运行')
-        dump(self.path/'vision.json', vision)
+        if defer_vision and vision is None and summary.get("status") == "ok":
+            # 侧视标注后独占新建，不能让 null 占用原件路径。
+            summary = dict(summary, vision=None)
+        else:
+            dump(self.path/'vision.json', vision)
         dump(self.path/'summary.json', dict(summary, event_count=self.seq))
         self.closed = True
 

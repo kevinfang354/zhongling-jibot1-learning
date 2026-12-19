@@ -79,7 +79,7 @@ class RunTap:
                            reason=result["reason"], px=result["px"])
         return result
 
-    def finish(self, *, estop, safety_ok, ok=None, reason="", vision=None, **summary):
+    def finish(self, *, estop, safety_ok, ok=None, reason="", vision=None, defer_vision=False, **summary):
         if vision is not None:
             self.vision = vision
         success = (ok is True or self.result is True) and ok is not False
@@ -87,16 +87,17 @@ class RunTap:
             success = False
         self._close("ok" if success else "failed", estop, safety_ok,
                     " / ".join(filter(None, (self.failure, reason))) or
-                    ("" if success else "结束 · 未获成功或安全确认"), summary)
+                    ("" if success else "结束 · 未获成功或安全确认"), summary, defer_vision)
         return validate(self.run.path)
 
-    def _close(self, status, estop, safety_ok, reason, summary):
+    def _close(self, status, estop, safety_ok, reason, summary, defer_vision=False):
         self.queue.put(None)
         self.worker.join()
         if self.error:
             status, reason = "aborted", "记录异常 · "+self.error
         self.run.finish(dict(summary, status=status, estop=estop, safety_ok=safety_ok,
-                             reason=reason, endpoint_reads=self.checks), self.vision)
+                             reason=reason, endpoint_reads=self.checks), self.vision,
+                        defer_vision=defer_vision)
 
     def bind(self, session):
         """在 start/connect 前绑定一个 ExecuteSession 或 JogLink，保留原回调。"""

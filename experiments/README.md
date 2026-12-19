@@ -98,6 +98,12 @@ with record_run(experiment, ipv_reply, settings, points, tags) as tap:
 - 先备妥 experiments/runs 和独立备份目录。用 `python tools/preflight.py --dry-run --experiment E4 --backup <目录> --min-bytes <预算字节>` 做离线检查。E1–E3 另加 `--plan <文件>`。两处均查剩余空间和权限，不写测试文件，不能证明实际介质可持久化。E4 首次只做静态测高，E5 不在预检放行范围。
 - 仅现场人员可在独占端口、控制器空闲、无板端任务时将 --dry-run 换成 --port 及实际端口名。逐项确认急停、独立断动力、全程净空和手撤离。只查 IPV 和各轴一次，IP1 的 000 用 BUS 诊断，IP2 用 PRAD。任何失败仅报告，不切模式、不清零、不写参数、不自动重试。检查后关闭端口。重新连接、状态变化或保护报警须重新人工审核。
 
+## E4 静态采集
+
+仅现场预检通过后执行 `python tools/collect_e4.py --port COM13 --pose <姿态号> --power <供电工况> --batch <批号> --condition <工况号>`。逐项输入“确认”。事先启动独立侧视记录，对齐屏幕 UTC 和单调时钟标记。每个时点交错读 001–003 各三次，同轴回包后至少等 100 ms，000/004/005 各一次。recording.json 保存查询时点和轴序。串口关闭后如实回答是否急停、全程安全是否通过，未知留空即不采纳。
+
+成功采集的 summary.vision 为 null，暂缺 vision.json，完整合同此时不通过。后续只可独占新建视觉文件。失败或中断保留原目录，禁止补采。离线用 `python -m unittest discover -s tests -p test_collect_e4.py` 注入假链路，合成目录与正式数据隔离。
+
 ## 可观测性分析 C3
 
 运行 `python -m experiments.analysis.observability` 从 E0 重建 [C3 表](tables/C3_observability.md)和[推算说明](../docs/reviews/采样可观测性.md)。默认统计严格超过 100 ms 的间隔。可用 `--threshold 80 --fps 30 60 --out logs/c3` 在独立目录扫描。采到回读只表示时间覆盖，不能据此认定疑停或放行 E5。
