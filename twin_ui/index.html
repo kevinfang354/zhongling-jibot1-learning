@@ -139,7 +139,6 @@
       <div class="panel-head">
         <div>
           <h2>六轴控制</h2>
-          <button id="labOpen" style="color:#54e8d1; margin-top:5px" class="btn ghost small">002 舵机标定 · 99 点</button>
         </div>
         <div class="panel-tools">
           <button id="closedLoopBtn" class="btn ghost small toggle" title="到位后回读实际角度，用误差补偿目标；主要改善夹爪和底座">闭环校正</button>
@@ -382,34 +381,9 @@
 </dialog>
 
 <div class="toasts" id="toasts"></div>
-<dialog id="labBox" aria-label="002 肘关节标定">
-  <div class="labHead"><b>002　肘关节标定</b><button class="btn ghost small" id="labClose">关闭</button></div>
-  <p>COM13　/　IP2　·　99 点空载对照　·　原始终点 1685 P</p>
-  <div id="labNote" role="status">正在核对轨迹…</div>
-  <div style="overflow:auto;max-height:200px"><table><thead><tr><th>分组</th><th>补偿 P</th><th>终差 P</th><th>疑停次数</th><th>累计 ms</th><th>最长 ms</th><th>回读</th></tr></thead>
-  <tbody id="labRows"></tbody></table></div>
-  <p id="labCompare"></p><div id="labDetail"></div>
-  <div class="labActions">
-    <button id="labA" class="btn" disabled>A 原长段</button>
-    <button id="labB" class="btn" disabled>B 减段</button>
-    <button id="labC" class="btn" disabled>C 自适应</button>
-    <button id="labR" class="btn" disabled>同档复测</button>
-    <button id="labD" class="btn" disabled>D 换段对照</button>
-  </div>
-  <p>每次只运行一组。D 只在两轮 −8 P 同档标定通过后开放，将 002 最后一次连续下降从五段改成四段，终点补偿不变。试验前请确认净空，关闭此窗，点「回默认姿态」并等校正结束。</p>
-  <div class="labHead"><span id="labStatus"></span><button id="labStop" class="btn" style="color:#ffbdc3;border-color:#a03b4f">急停　Esc</button></div>
-</dialog>
-<style>
-#labBox{background:#0d1824;color:#e6eef6;border:1px solid #32465a;border-radius:15px;width:min(630px,94vw);max-height:90vh;padding:20px;margin:auto;overflow:auto;font-size:13px;line-height:1.65}
-#labBox::backdrop{background:#02081385}#labBox p{color:#aac1d3;margin:10px 0}#labBox b{font-size:18px}
-#labBox table{width:100%;text-align:right;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
-#labBox th,#labBox td{padding:7px 5px;border-bottom:1px solid #263b4c}#labBox th{color:#99b1c4}#labBox td:first-child{text-align:left}
-#labNote{padding:10px;background:#102e30;color:#64ebd2;border-radius:7px;margin-bottom:10px}
-#labDetail{font-size:12px;color:#b6cfe3}.labActions,.labHead{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.labActions{margin-top:16px;flex-wrap:wrap}.labActions .btn{flex:1;color:#63ecd3}.labActions button:disabled{opacity:.4}#labStatus{color:#ffcd91}
-</style>
+
 <script src="/app.js"></script>
-<script src="/servo_lab.js"></script>
+
 <script src="/jaw_shape.js"></script>
 <script src="/live_pair.js"></script>
 <script src="/vision.js"></script>

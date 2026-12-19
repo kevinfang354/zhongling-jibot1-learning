@@ -3,7 +3,7 @@ import numpy as np,sys,json
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-import servo_lab as lab
+from experiments import servo_lab as lab
 from pathlib import Path
 raw=json.loads((ROOT/'servo_fixture99.json').read_text())['points']
 if not lab.matches(raw): raise ValueError('TRACK 不匹配')

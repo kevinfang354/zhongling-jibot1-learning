@@ -29,7 +29,7 @@ from jaw_kinematics import JawKinematics
 import teach_motion
 import board_flow
 import native_replay
-import servo_lab
+import axis_calib
 
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
@@ -749,7 +749,7 @@ class Bridge(threading.Thread):
         skip = {int(axis) for axis in self.state.settings.get("closed_loop_skip", [3])
                 if isinstance(axis, (int, float))}
         for axis in list(self.corrections):
-            if axis in skip:
+            if (axis == 3 and not self.calibration) or (axis != 3 and axis in skip):
                 del self.corrections[axis]
                 continue
             item = self.corrections[axis]
@@ -758,7 +758,10 @@ class Bridge(threading.Thread):
             with self.state.lock:
                 actual = self.state.pulses[axis]
                 last = self.state.pulse_time[axis]
-            if item.get("home"):
+            if axis == 3:
+                item.setdefault("samples", [])
+                item.setdefault("sample_time", -1.)
+            if item.get("home") or axis == 3:
                 if now > item["due"]+1.25:
                     del self.corrections[axis]
                     self.state.add_log(f"{axis:03d} 复位未获稳定反馈，停止校正", "warn")
@@ -813,13 +816,20 @@ class Bridge(threading.Thread):
                     continue
                 item.update(previous_error=error,offset=compensation)
             corrected = max(500, min(2500, target + compensation))
+            if axis == 3:
+                corrected = axis_calib.inverse(self.calibration, axis, target, actual)
+                if (item["attempts"] or corrected is None or abs(corrected-target) > 8
+                        or abs(error) > 18 or (corrected-actual)*error <= 0):
+                    self.state.add_log("003 回差模型超出适用范围或已校正一次，停止追加", "warn")
+                    del self.corrections[axis]
+                    continue
             duration = max(180, min(600, abs(error) * 12))
             self.device.reset_input_buffer()
             self.device.write(f"#{axis:03d}P{corrected:04d}T{duration:04d}!".encode("ascii"))
             if axis == 0:
                 self._start_base_motion(corrected, duration)
             item["attempts"] += 1
-            if item.get("home"):
+            if item.get("home") or axis == 3:
                 item["samples"].clear()
             item["due"] = time.monotonic() + duration / 1000.0 + (0.40 if axis == 0 else 0.20)
             self.state.add_log(
@@ -1532,6 +1542,9 @@ class Bridge(threading.Thread):
         self.state.add_log(message, "info" if held else "warn")
         self.vision.set_task(message, True)
 
+    trial_lab = None  # 仅历史 FakeSerial 回归注入，HTTP 不开放旧实验。
+    calibration = None
+
     def _start_playback(self, speed: float = 1.0, firmware=False, smooth=False, native=False, trial=None) -> None:
         if self.device is None or self.state.teaching or self.playback or self.vision_home_watch:
             self.state.add_log("请先连接并结束示教、复位或复现。", "warn")
@@ -1541,7 +1554,7 @@ class Bridge(threading.Thread):
             if issue:
                 raise ValueError(issue)
             events = []
-            if trial and (not native or self.state.port!="COM13" or self.corrections or
+            if trial and (self.trial_lab is None or not native or self.state.port!="COM13" or self.corrections or
                           self.state.record_active or self.state.base_motion is not None):
                 raise ValueError("请等待 COM13 处于空闲，停止示教、复位及校正")
             if native:
@@ -1549,14 +1562,14 @@ class Bridge(threading.Thread):
                     self.state.add_log("长段对照需要 IP2，未发送动作", "warn")
                     return
                 if trial:
-                    lab=servo_lab.status(self.last_recording)
+                    lab=self.trial_lab.status(self.last_recording)
                     profile,shift,version=trial
                     if (not lab['ready'] or (lab['rows'][-1]['id'] if lab['rows'] else '')!=version
                             or (profile=='C' and (not shift or shift!=lab['offset']))
                             or (profile=='D' and (shift!=-8 or lab.get('phase_d')!=-8))
                             or (profile=='R' and (not shift or shift!=lab.get('repeat')))):
                         raise ValueError("实验数据已更新或不满足补偿条件，请刷新标定页")
-                    points,events=servo_lab.plan(self.last_recording,'C' if profile=='R' else profile,shift)
+                    points,events=self.trial_lab.plan(self.last_recording,'C' if profile=='R' else profile,shift)
                 else:
                     points, events = native_replay.plan(self.last_recording)
             elif firmware:
@@ -1568,7 +1581,7 @@ class Bridge(threading.Thread):
                     self.state.add_log("未检测到 IP1 或 IP2 插补固件，未回位或复现。请先刷入新版，或选普通倍率。", "warn")
                     return
             else:
-                points = teach_motion.continuous_plan(self.last_recording, float(speed))
+                points = teach_motion.continuous_plan(self.last_recording, float(speed), calibration=self.calibration)
             issue = hold_guard.warning(p for _,p in points)
             if issue:
                 raise ValueError(issue)
@@ -1580,6 +1593,7 @@ class Bridge(threading.Thread):
         self.fast_until = 0.0
         self.playback = {
             "firmware": firmware, "smooth": smooth, "native": native, "events": events, "trial": trial,
+            "nominal_end": list(self.last_recording[-1][1]),
             "points": points, "index": 1, "phase": "preflight", "measured": [],
             "t0": time.monotonic(), "read_after": 0., "poll_axis": 1, "misses": 0, "late_ms": 0,
         }
@@ -1594,7 +1608,7 @@ class Bridge(threading.Thread):
         hold_ms = sum(b[0]-a[0] for a,b in zip(points, points[1:]) if a[1] == b[1])
         mode = ("STM32 柔顺插补" if smooth else "STM32 插补") if firmware else "电脑长段对照" if native else "连贯复现"
         if trial:
-            mode=f"002 标定 {profile} · 补偿 {shift:+d} P · 原始目标 1685 P"
+            mode=f"002 标定 {profile} · 补偿 {shift:+d} P · 原始目标 {points[-1][1][2]} P"
         self.state.add_log(f"{mode} · {moves} 段运动，含停留 {hold_ms/1000:.1f} 秒，"
                            f"计划共 {points[-1][0]/1000:.1f} 秒（另计回起点）")
 
@@ -1803,6 +1817,8 @@ class Bridge(threading.Thread):
                 self.state.add_log("终点三轮回读极差 P · "+" ".join(f"{i:03d}={d}" for i,d in enumerate(span)),
                                    "warn" if max(span)>4 else "info")
             target = start if phase == "start" else points[-1][1]
+            if phase == "finish" and pb.get("nominal_end"):
+                target = pb["nominal_end"]
             errors = [v - p for v, p in zip(measured, target)]
             report = " ".join(f"{i:03d}={err:+d}" for i, err in enumerate(errors))
             bad = any(abs(err) > axis_tolerance(i) for i, err in enumerate(errors))
@@ -1847,13 +1863,13 @@ class Bridge(threading.Thread):
                 label,offset,version=pb["trial"]
                 try:
                     samples=list(self.state.native_trace)
-                    row=servo_lab.result(self.last_recording,samples,'C' if label=='R' else label,offset,errors,span,
+                    row=self.trial_lab.result(self.last_recording,samples,'C' if label=='R' else label,offset,errors,span,
                                          pb["start_errors"],pb["late_ms"])
                     if label=='R':
-                        last=servo_lab.status(self.last_recording)
+                        last=self.trial_lab.status(self.last_recording)
                         row['repeat_of']=last['baseline'][-1] if last.get('restore_c') else version
-                    servo_lab.save(row,samples,pb["checks"],self.last_recording)
-                    self.state.add_log(f"已保存 {label} 组 · 002 残差 {errors[2]:+d} P · 疑似停顿 {len(row['stalls'])} 次 / {row['stall_ms']} ms · "+servo_lab.status(self.last_recording)["note"])
+                    self.trial_lab.save(row,samples,pb["checks"],self.last_recording)
+                    self.state.add_log(f"已保存 {label} 组 · 002 残差 {errors[2]:+d} P · 疑似停顿 {len(row['stalls'])} 次 / {row['stall_ms']} ms · "+self.trial_lab.status(self.last_recording)["note"])
                 except (OSError,ValueError,KeyError,TypeError,IndexError) as err:
                     self.state.add_log(f"本轮未纳入标定：{err}","warn")
             return
@@ -2275,9 +2291,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/stream":
             self._stream()
             return
-        if path == "/api/servo-lab":
-            self._json(servo_lab.status(self.bridge.last_recording))
-            return
         if path == "/api/native-trace":
             with self.state.lock:
                 samples = list(self.state.native_trace)
@@ -2401,24 +2414,6 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/teach":
                 self.bridge.submit("teach", enabled=bool(body.get("enabled")))
                 self._json({"ok": True})
-            elif path == "/api/servo-lab":
-                if (self.headers.get_content_type()!="application/json" or body.get("confirmed") is not True
-                        or body.get("unloaded") is not True or body.get("mode") not in ("A","B","C","R","D")):
-                    raise ValueError("请先确认空载和整条轨迹净空")
-                profile=body["mode"]
-                lab=servo_lab.status(self.bridge.last_recording)
-                current=lab["rows"][-1]["id"] if lab["rows"] else ""
-                offset=lab.get("repeat",0) if profile=="R" else lab["offset"] if profile=="C" else 0
-                if profile=="D": offset=lab.get("phase_d",0)
-                if (not lab["ready"] or body.get("version")!=current or (profile in ("C","R","D") and not offset)
-                        or body.get("offset")!=offset):
-                    raise ValueError("轨迹或实验状态变化，请刷新后重新确认")
-                s=self.state.snapshot()
-                if (not s["connected"] or s["port"]!="COM13" or s["ip_version"]!=2 or s["playing"]
-                        or s["teaching"] or s["record_active"]):
-                    raise ValueError("需要空闲的 COM13 和 IP2 固件")
-                self.bridge.submit("replay",speed=.5,native=True,trial=(profile,offset,current))
-                self._json({"ok":True})
             elif path == "/api/teach/native":
                 if body.get("confirmed") is not True or body.get("unloaded") is not True:
                     raise ValueError("请先确认空载和路径净空。")
@@ -2671,12 +2666,16 @@ def main() -> int:
     parser.add_argument("--no-browser", action="store_true", help="不自动打开浏览器")
     parser.add_argument("--deli", action="store_true", help="启动时打开得力相机和视觉工作台")
     parser.add_argument("--offline", action="store_true", help="启动时不连接保存的串口")
+    parser.add_argument("--axis-probes", type=Path, help="经人工审核的 E1 探针 JSON，仅普通复现与腕部校正")
     args = parser.parse_args()
 
     settings = load_settings()
     state = SharedState(settings)
     vision = VisionStation(BASE / "vision_routes.json")
     bridge = Bridge(state, vision)
+    if args.axis_probes:
+        bridge.calibration = axis_calib.reviewed(json.loads(args.axis_probes.read_text(encoding="utf8")))
+        state.add_log("已加载双向探针，仅用于普通复现和 003 有界校正", "warn")
     renderer = Renderer(state, vision)
     Handler.state = state
     Handler.bridge = bridge

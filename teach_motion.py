@@ -1,5 +1,6 @@
 """Pulse-space planning for ordinary hand-guided replay. No device I/O."""
 import math
+import axis_calib
 import numpy as np
 
 # Conservative initial tuning in P/s and P/s², not measured servo specifications.
@@ -9,7 +10,7 @@ HOLD = np.array([3, 3, 3, 3, 3, 2])
 MAX_FILTER = np.array([4., 4., 4., 4., 4., 0.])
 
 
-def plan(points, speed):
+def plan(points, speed, *, calibration=None):
     """Return [time_ms, pulse_list] samples. Preserve the input and both endpoint poses."""
     if len(points) < 2 or not math.isfinite(speed) or not 0.25 <= speed <= 1.5:
         raise ValueError("示教点不足或速度无效")
@@ -35,6 +36,8 @@ def plan(points, speed):
                 & (np.abs(raw[i] - poses[i-1]) <= np.maximum(MAX_FILTER, HOLD)))
         poses[i, hold] = poses[i-1, hold]
 
+    if calibration:
+        poses = axis_calib.compensate(poses, calibration)
     return _retime(poses, dt, speed)
 
 
@@ -120,9 +123,9 @@ def _continuous_indices(t, poses):
     return indices[::-1]
 
 
-def continuous_plan(points, speed):
+def continuous_plan(points, speed, *, calibration=None):
     """Use longer native P/T moves on straight runs; keep turns and event boundaries."""
-    dense = plan(points, speed)
+    dense = plan(points, speed, calibration=calibration)
     t = np.array([row[0] for row in dense], dtype=np.int64)
     poses = np.array([row[1] for row in dense], dtype=np.int64)
     keep = _continuous_indices(t, poses)

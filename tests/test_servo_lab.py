@@ -3,7 +3,7 @@ from unittest.mock import patch
 from pathlib import Path
 from copy import deepcopy
 from test_twin_teach import make_bridge
-import servo_lab as lab
+from experiments import servo_lab as lab
 import numpy as np
 
 class Lab(unittest.TestCase):
@@ -69,6 +69,7 @@ class Lab(unittest.TestCase):
         self.assertGreater(lab.metrics(self.raw,samples)['max_gap'],400)
     def bridge(self):
         b,s=make_bridge(dict(enumerate(self.raw[0][1])))
+        b.trial_lab=lab
         s.port='COM13'
         b.last_recording=self.raw
         b._probe_ip=lambda:2
