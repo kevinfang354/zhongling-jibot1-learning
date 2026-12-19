@@ -1,0 +1,20 @@
+{
+  "experiment": "E0",
+  "commit": null,
+  "dirty": null,
+  "ipv": null,
+  "settings": null,
+  "recording_sha256": "3d59498b077a3c7969e6ae3c32995993cc379ad56fbd9f5822b29b9bfb1a582b",
+  "started_at": null,
+  "source_time": "14:28:52",
+  "source_date": "2026-12-14",
+  "source": "1797229732177026100.json",
+  "source_sha256": "48a1fbefe192e95b28cb1666e1f23868e418931e1feafae531d42d71c9d7f417",
+  "tags": {
+    "mode": "C",
+    "offset_p": -8,
+    "backend": "native"
+  },
+  "schema": 1,
+  "run_id": "E0-1797229732177026100"
+}
