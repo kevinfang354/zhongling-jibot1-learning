@@ -4,8 +4,8 @@ mujoco==3.17.0
 pyserial==3.5
 pillow==13.0.0
 numpy==2.5.3
+opencv-python
 
 # 说明：
 # - 上面是 MuJoCo 孪生 + 网页上位机直接需要的包。
-# - 原项目 Jibot1_Chessboard_Lab（视觉/棋盘）还需要 opencv-python、PySide6 等，
-#   依赖由原项目自己提供，本仓库不重复安装。
+# - OpenCV 用于网页相机、棋盘登记与 HSV 识别。PySide6 仍由原项目按需安装。
