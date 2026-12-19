@@ -1,6 +1,6 @@
 # 实验记录合同 v1
 
-每次运行独立目录 runs/<run_id>/，一次只授权一组。E0 为历史导入，随库保存。新 runs 默认忽略，须另行备份。原始数据一次写入，分析只读。失败和中途停止也留档。不得覆盖、拼接为成功或自动重试。
+每次运行独立目录 runs/<experiment>/<run_id>/，一次只授权一组。E0 为历史导入，随库保存。新 runs 默认忽略，须另行备份。原始数据一次写入，分析只读。失败和中途停止也留档。不得覆盖、拼接为成功或自动重试。
 
 | 文件 | 最低要求 |
 |---|---|
@@ -34,3 +34,25 @@ with Recorder.start_run("E2", ipv_reply, settings, points, tags) as run:
 ## 操作顺序
 
 优先 [E4 静态测高](E4_重力下沉.md)、[E1 双向探针](E1_逐轴探针.md)、[E2 换段](E2_启动延迟.md)。之后做 [E3 消融](E3_补偿消融.md)。[E5 固件](E5_固件AB.md) 暂缓，[E6 抓取](E6_首次抓取.md) 需重新标定。下列样本量、阈值和耗时均为拟定试验设计。全程禁止回放原 142 点记录、手推带电关节、绕过保护或自动复位加量。先保留原件，再换新录制。
+
+## E1–E6 预注册分析补充合同
+
+从仓库根目录执行 python -m experiments.analysis.e4，其他实验替换最后的模块名。读取 runs/E4/<run_id>/ 等分层目录，也识别旧 runs/E4-*/。显式传 Recorder.start_run 的 root 仍指向放置单次目录的父目录。只分析同一提交同一预注册批次，混批、重复、失败、超额或不足不得靠筛选成通过。多批须分别保留完整归档，在独立工作副本按批复核。原始文件不覆盖，派生同名表和摘要每次重建。输出“达到预注册判据”仅描述本批，绝不授权动作。无数据不填零。
+
+### 公共字段与统计
+
+- [common.py](analysis/common.py) 仅读取上表中的 meta、commands、trace、vision、summary。保持原合同，新增 tags 对象中的 batch、condition（预先编号的匹配工况，含起点、装配、负载、温度、速度及不变设置）。使用干净提交、UTC 开始时间和真实录制摘要。正式运行禁 synthetic。summary 需 status="ok"、estop=false、safety_ok=true 才进入统计，保护、报警、触限、漂移、失联或其他 SOP 失败不得标 ok，reason 记录阶段与原因。失败或材料无效占全部授权目录的比例单列，能恢复分组时分组报告，任一失败均不采纳本批。禁止补样替换失败。
+- 除 E2 保留超时外，null 即无效。E3/E5/E6 以 summary.nominal_p 六轴名义目标和 settled=true 对照 trace 中发令结束后标 endpoint=true 的各轴三读，中位减名义，极差上限统一预注册为 3 P，终差用 jibot.protocol.AXIS_TOLERANCE。这是离线分析规则，未改运行保护。保留原始三读、人工判读和视觉元数据。
+- 描述量采用算术均值、样本 SD（单例不估）、中位与四分位区间。E3/E5 配对单位为预编号 pair，改善方向为试验减对照小于零。效应量为物理单位的配对中位差，按整对重抽 10000 次，固定种子 20261219，取百分位 95% CI。双侧精确符号检验去零差，全平记 p=1。区间和 p 只表不确定性，不作多重筛选。主指标组中位与配对中位差都须改善，任一轴绝对终差或疑停的配对差中位数上升均否决。E5 任一对终差恶化也否决。
+- 每份结果在 tables/ 下同名 CSV 和 Markdown。逐行 run_id，配对差另记 reference_id。失败行不得当零，组级判据见摘要。tests/test_preregistered.py 只在临时目录生成 synthetic，并验证原始字节不变。
+
+### 分实验字段与判据
+
+1. [e1.py](analysis/e1.py) → E1_probe。一停点一 run，单条 target，tags.start_p 为实测进入值，direction 为 ±1，sweep 为 1 或 2。summary 的 hold_ok、limits_ok、no_extrapolation 均须真。各轴每方向两遍 9–11 点，按 started_at 验扫向，整 P 网格步差至多 1 P。目标轴三读在 T 后 400–2000 ms，间隔至少 100 ms，极差 ≤3 P。拒绝任一遍非单调、同向复测差 >5 P。报告分向偏置与同目标正减反。按已采轴审核，不自动生成 approved 标定。
+2. [e2.py](analysis/e2.py) → E2_latency。单条 002 下行 target，tags.start_p、目标和工况固定，T 为 200/400/800/1350 ms，交错各 5 次。按最短 T 检查 RATE 与从静止到静止的有限差分 ACCEL。写完为零，首个有效回读为基准，下降 ≥5 P 且时刻 <T 算段内命中，恰到 T 归迟到，未命中右删失。条件中位数只含命中。连续三读全在目标 ±5 P、极差 ≤3 P，以第三读计到位，null 打断连续性。观察覆盖 T 且不超 T+2 s。完整性通过不等于证明时长效应。
+3. [e3.py](analysis/e3.py) → E3_ablation。tags.group 为 baseline/feedforward/preview，各 10 次，tags.pair、stall_rule（冻结的同口径疑停定义和版本）必填。summary.command_p、stall_ms、calibration_ok、no_visual_move 必填。疑停使用独立审定的记录摘要，禁止照搬 E0 时间窗。主指标 002 绝对终差 P。预览组与前馈组指令一致，vision.confirmed、preview_available、vision_xy_mm、relative_fk_xy_mm 记录复核。沿用 endpoint_check 方向与距离条件，XY 不可测记 null，在全组分母计不可用、不一致，不宣称视觉闭环效果。
+4. [e4.py](analysis/e4.py) → E4_height 与 figures/E4_height.svg。6–9 个不同 tags.pose，记 tags.power。vision 需 same_plane、fixed_view、zero_stable、clearance_verified、mm_per_px、uncertainty_mm。frames 依序包含 s=0/1/5/10/30、image、ruler_mm、firmware_mm、cad_mm，trace.sample_s 对应肩肘腕各三读。模型门保留 18 mm，肩肘腕极差 ≤5 P。实物变化绝对值超过两次读数不确定度之和才标可分辨，P 漂移逐轴列出。净空由实物独立确认，图只画标尺变化。
+5. [e5.py](analysis/e5.py) → E5_firmware。仍暂停。tags.group 为 G/E，各 10 次，固定 pair、condition，分别留 firmware_sha256、实际 IPV、commands 的启动 packet 帧及 summary.start_ack，实验组另留 summary.ipev。lease_ok、no_late_abort、estop_verified、no_extra_compensation 须真。当前只接受 vision.source=side_video 且 synchronized、fixed_view 为真。开跑前在 tags.stall_rule 冻结 span_px、min_pause_ms、max_gap_ms、windows_ms（仅包含预期运动，排除计划保持）与 frozen=true。vision.windows 每项含 start_ms、end_ms 和 samples=[[相对毫秒,002 跟踪点沿运动方向的像素坐标],…]。边界必须覆盖，不插帧，过大间隔整次无效。窗内像素极差不超限且时长达阈值的区间取并集累计 ms。主指标疑停累计 ms。待实物标尺、帧率和噪声确定阈值与同步方案，未定不得启动。被动总线尚无独立实测解码合同。
+6. [e6.py](analysis/e6.py) → E6_grasp。仅首次 n=1。tags.cell、template_id，vision.offset_xy_mm、final_location 和 four_points_stable、unique_yellow、hover_aligned、confirmed，summary 的 jaw_verified、return_authorized、no_contact、no_slip、returned_with_block 必填。任一检查非真即失败。记录平面范数、六轴误差及最终位置，不推断多格成功率。
+
+以上字段须由后续采集端写入，记录器不自动判定安全、分组、标尺、视频同步或停顿。人工确认、独立断动力和每份 SOP 前置条件仍有效。所有样本量及阈值是方案值，未产生 E1–E6 实测结果。

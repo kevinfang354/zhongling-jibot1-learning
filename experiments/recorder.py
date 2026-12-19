@@ -36,7 +36,7 @@ class Recorder:
             (self.path/name).touch(exist_ok=False)
 
     @classmethod
-    def start_run(cls, experiment, ipv, settings, recording, tags, root=BASE/'runs'):
+    def start_run(cls, experiment, ipv, settings, recording, tags, root=None):
         git = lambda *args: subprocess.check_output(['git', *args], cwd=BASE, text=True).strip()
         now = datetime.now(timezone.utc)
         key = f"{experiment}-{now:%Y%m%dT%H%M%S}-{uuid4().hex[:8]}"
@@ -45,6 +45,10 @@ class Recorder:
         meta = dict(experiment=experiment, commit=git('rev-parse', 'HEAD'),
                     dirty=bool(git('status', '--porcelain')), ipv=ipv, settings=settings,
                     recording_sha256=digest(recording), started_at=now.isoformat(), tags=tags)
+        if root is None:
+            if not re.fullmatch(r'E[1-6]', experiment):
+                raise ValueError('须指定 E1–E6 或显式归档目录')
+            root = BASE/'runs'/experiment
         run = cls(root, key, meta)
         dump(run.path/'recording.json', recording)
         return run
