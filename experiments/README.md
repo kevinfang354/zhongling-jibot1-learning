@@ -82,3 +82,5 @@ with record_run(experiment, ipv_reply, settings, points, tags) as tap:
 - 运行目录为 experiments/runs/E*/<run_id>/，逐次备份。绑定任选其一，执行或点动在启动前用 `tap.bind(session)`，Bridge 构造时传 `tap=tap`。完成回调已给结果时可省 ok。停采并确认生产者不再写入后才能 finish。安全项由现场提供，未知填 None，不能以命令完成代替。异常和未收尾为 aborted，errors 非空禁止采纳。
 - 时钟默认自建档起计毫秒，或传 clock 为单调毫秒函数。单轴位置帧存 target，组帧、KMS、IP 控制和停止等保留原 packet，包括原时长。PRAD、BUS 按解析结果存 read，失败保留 null 和原因。IPQ 无实测含义。E4 静态独立采样可逐条用 `tap.read(axis, p, sample_s=sec)`。专门的终点三读逐条标 endpoint=True，summary.endpoint_reads 按轴保存原序列。禁止重复接入同一读数。
 - `tap.compare(ref, sample, board, sparse, confirmed)` 返回原定格复核结果并暂存视觉字段，收尾时可用补齐元数据的 vision。通用点动、执行与普通回放并不保证 SOP 所需的三读或单条命令，不能补造数据。网页未默认启用，人工阶段、标尺、分组和视频仍由调用方提供。上机前须在独立测试目录检查写盘和备份能力。
+
+[E5 视频阈值与同步方案](../docs/reviews/E5_视频阈值与同步方案.md)只用于离线推导未冻结候选。
