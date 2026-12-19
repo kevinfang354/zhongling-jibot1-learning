@@ -1,0 +1,14 @@
+{
+  "same_plane": null,
+  "fixed_view": null,
+  "zero_stable": null,
+  "clearance_verified": null,
+  "span_mm": null,
+  "frames": [
+    {"s": 0, "image": null, "zero": [null, null], "upper": [null, null], "tip": [null, null]},
+    {"s": 1, "image": null, "zero": [null, null], "upper": [null, null], "tip": [null, null]},
+    {"s": 5, "image": null, "zero": [null, null], "upper": [null, null], "tip": [null, null]},
+    {"s": 10, "image": null, "zero": [null, null], "upper": [null, null], "tip": [null, null]},
+    {"s": 30, "image": null, "zero": [null, null], "upper": [null, null], "tip": [null, null]}
+  ]
+}
