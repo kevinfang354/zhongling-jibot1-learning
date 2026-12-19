@@ -14,6 +14,11 @@ def fit(probes):
                 or max(reads)-min(reads) > 3):
             raise ValueError("探针参数无效或未停稳")
         bins[axis, direction][command].append(median(reads))
+    return from_medians(bins)
+
+
+def from_medians(bins):
+    """按各指令的多轮中位数拟合，也供仅存摘要的历史分析。"""
     curves = {}
     for key, data in bins.items():
         points = [(p, median(data[p])) for p in sorted(data)]
