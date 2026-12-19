@@ -16,3 +16,8 @@ logs/*
 Thumbs.db
 .vscode/
 .idea/
+
+*.mjpg
+servo_trials/*/
+firmware/harness/build/
+experiments/runs/

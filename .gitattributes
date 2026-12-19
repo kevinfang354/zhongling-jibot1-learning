@@ -5,3 +5,7 @@
 *.py text eol=lf
 *.md text eol=lf
 *.json text eol=lf
+
+*.hex -text
+*.dll binary
+firmware/app/** -text
