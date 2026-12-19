@@ -100,6 +100,8 @@ with record_run(experiment, ipv_reply, settings, points, tags) as tap:
 
 ## E4 静态采集
 
+上机前可先跑 `python tools/rehearse_e4.py` 离线预演（不连设备）。重跑用 `--out` 指定独立空目录。
+
 仅现场预检通过后执行 `python tools/collect_e4.py --port COM13 --pose <姿态号> --power <供电工况> --batch <批号> --condition <工况号>`。逐项输入“确认”。事先启动独立侧视记录，对齐屏幕 UTC 和单调时钟标记。每个时点交错读 001–003 各三次，同轴回包后至少等 100 ms，000/004/005 各一次。recording.json 保存查询时点和轴序。串口关闭后如实回答是否急停、全程安全是否通过，未知留空即不采纳。
 
 成功采集的 summary.vision 为 null，暂缺 vision.json，完整合同此时不通过。后续只可独占新建视觉文件。失败或中断保留原目录，禁止补采。离线用 `python -m unittest discover -s tests -p test_collect_e4.py` 注入假链路，合成目录与正式数据隔离。
