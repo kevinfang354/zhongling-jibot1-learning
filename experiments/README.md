@@ -56,3 +56,12 @@ with Recorder.start_run("E2", ipv_reply, settings, points, tags) as run:
 6. [e6.py](analysis/e6.py) → E6_grasp。仅首次 n=1。tags.cell、template_id，vision.offset_xy_mm、final_location 和 four_points_stable、unique_yellow、hover_aligned、confirmed，summary 的 jaw_verified、return_authorized、no_contact、no_slip、returned_with_block 必填。任一检查非真即失败。记录平面范数、六轴误差及最终位置，不推断多格成功率。
 
 以上字段须由后续采集端写入，记录器不自动判定安全、分组、标尺、视频同步或停顿。人工确认、独立断动力和每份 SOP 前置条件仍有效。所有样本量及阈值是方案值，未产生 E1–E6 实测结果。
+
+## 数据合同 v2 与校验器
+
+[contract.py](contract.py) 是单次入库合同，字段表的值为可执行谓词。保留 schema=1 的落盘格式，v2 补充完整性和准入检查，不迁移旧文件。分析前对清单中的**每个目录**运行 `python -m experiments.validate_run <run_dir>`，可用 `--experiment E4` 指定预期实验，仍核对 meta。非零退出保留目录并标本批无效，不能剔除后再分析。原分析入口保持兼容，单次运动和观测判据复用各模块 measure，批次统计另行执行。
+
+- 公共字段见首表。逐文件和合并顺序均检查，序号从零，毫秒非负不回退。recording.json 为非空点列，按 Recorder.digest 验摘要。E0 共用夹具，缺原始版本、安全和视觉信息，仅核对历史身份、事件和夹具，不参与 v2 通过率。
+- 正式准入只接受 ok、estop=false、safety_ok=true。failed 或 aborted 必留 reason，安全未知保留 null，均不能通过。packet 的 axis、p、duration_ms 为空，frame 必填。仅 E2 允许带 reason 的空读参与判读。synthetic 仅供隔离测试。
+- 除 batch、condition，E1 补 start_p、direction、sweep 和三项保持检查，E2 补 start_p。E3/E5/E6 明记 nominal_p、settled 和逐条 endpoint 标志。E3 增配对、组别、疑停版本、指令、疑停时长及标定和禁动判读。仅 preview 写视觉复核，可测时两组 XY 同时给出，不可测时 vision_xy_mm 为 null 且 preview_available=false。E1、E2 及 E3 其余组 vision 为 null。
+- E4 增 pose、power、sample_s 和标尺帧，E5 增配对、组别、镜像摘要、启动帧及应答、保护检查、冻结规则和同步窗口，E6 增格号、模板、视觉定位及带回检查。具体键名见上表和分实验判据。E5 阈值未定，仍暂缓。
