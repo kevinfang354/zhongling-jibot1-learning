@@ -27,6 +27,10 @@ with Recorder.start_run("E2", ipv_reply, settings, points, tags) as run:
 
 执行 python experiments/analysis/response.py 读取 E0、99 点夹具和 firmware002/换段响应.csv，生成 tables/ 下的响应、终点与留出台账以及 [自动报告](../docs/reviews/002_换段响应.md)。analysis/ 不改 raw。图表衍生物放 figures/，表与图须有 run_id 或可逆索引。报告数字来自脚本，禁止手填。原版疑停统计与 D 的不同间隔口径保持分列。E0 不能补齐 E1 或证明 E5。
 
+## 交接提交
+
+若 F: 的 main 仍停在 f7c038b，根目录的 Jibot1-handoff.bundle 含本地增量提交。先核对 git bundle verify Jibot1-handoff.bundle。可用 python tools/accept_history.py 接入，仅当基线、暂存区和全工作树均一致才快进本地分支，不写工作树，不推送。接入前的 commit 字段无法代表新代码，dirty 为真时不得作为正式实验基线。
+
 ## 操作顺序
 
 优先 [E4 静态测高](E4_重力下沉.md)、[E1 双向探针](E1_逐轴探针.md)、[E2 换段](E2_启动延迟.md)。之后做 [E3 消融](E3_补偿消融.md)。[E5 固件](E5_固件AB.md) 暂缓，[E6 抓取](E6_首次抓取.md) 需重新标定。下列样本量、阈值和耗时均为拟定试验设计。全程禁止回放原 142 点记录、手推带电关节、绕过保护或自动复位加量。先保留原件，再换新录制。
