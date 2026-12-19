@@ -108,8 +108,8 @@ with record_run(experiment, ipv_reply, settings, points, tags) as tap:
 
 ### E4 组装三步
 
-1. 在每个成功目录中保存五张侧视原图和 UTF-8 marks.json。按 [E4 标注字段](E4_重力下沉.md) 逐项确认并提供 span_mm、s、image、zero、upper、tip。组装器复用 measure_e4 计算比例和误差界，标注无需填模型高度。不得预写 vision.json。
-2. 逐目录执行 `python tools/e4_finalize.py <运行目录> <运行目录>/marks.json`。从 trace 取各时点肩肘腕中位数及其余三轴单读，调用 e4_fk。可指定 --calibration 或用 --fk 给出同批五帧 e4_fk 导出作一致性复核。先检查候选合同，再独占写入并回读。已有文件（含 null）、失败、确认缺失或校验报错均停查，保留全部原件。
+1. 在每个成功目录中保存五张原图，按秒数顺序运行 [点选工具](../tools/e4_mark.py) `python tools/e4_mark.py <运行目录> 0.png 1.png 5.png 10.png 30.png`。逐点给出正的像素误差界，或手填 UTF-8 E4_marks.json。按 [E4 标注字段](E4_重力下沉.md) 逐项确认并提供 span_mm、s、image、zero、upper、tip。组装器复用 measure_e4 计算比例和误差界，标注无需填模型高度。不得预写 vision.json。
+2. 逐目录执行 `python tools/e4_finalize.py <运行目录> <运行目录>/E4_marks.json`。从 trace 取各时点肩肘腕中位数及其余三轴单读，调用 e4_fk。可指定 --calibration 或用 --fk 给出同批五帧 e4_fk 导出作一致性复核。先检查候选合同，再独占写入并回读。已有文件（含 null）、失败、确认缺失或校验报错均停查，保留全部原件。
 3. 最后一次可加 --analyze 检查完整 6–9 姿态并在 runs 所在基目录出表，或加 --out <独立目录> 指定表图位置。若未加，逐次校验后运行 `python -m experiments.analysis.e4`，检查 tables/E4_height.csv、同名 Markdown 与 figures/E4_height.svg。不能删掉失败目录凑批。
 
 停止写入后执行 `python tools/backup_runs.py --backup "<独立备份目录>" --name <新归档名> --dry-run` 预览 runs/E*，去掉 --dry-run 复制到新子目录并按 manifest.json 逐文件复核 SHA256。归档名仅用英文字母、数字、下划线和连字符。复核失败保留副本并停查，不能只凭清单存在判定成功。
