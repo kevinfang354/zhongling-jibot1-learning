@@ -13,4 +13,4 @@
 
 [终点](tables/endpoints.md)、[逐段](tables/response.md)、[留出](tables/holdout.md) 仅为历史 E0 示例。主机写完到首次观测的时间含采样偏移，不能识别舵机内部启动时刻。留出是同轨迹诊断，不能证明独立补偿效果。试验前冻结 [分析合同](../../experiments/README.md)、代码和分组。
 
-在仓库根目录运行 python tools/export_paper_assets.py，附加 --latex 可同时生成 UTF-8 表格片段。原始 run 不随库分发，复核须备份整个目录。脚本按 run_id 核对来源，生成表不代表数据已通过实验判据。另见 [章节](outline.md)、[文献](related_work.md) 和 [有效性威胁](threats_to_validity.md)。
+在仓库根目录运行 python tools/export_paper_assets.py，附加 --latex 可同时生成 UTF-8 表格片段。原始 run 不随库分发，复核须备份整个目录。脚本按 run_id 核对来源，生成表不代表数据已通过实验判据。另见 [方法与复现附录](method.md)、[章节](outline.md)、[文献](related_work.md) 和 [有效性威胁](threats_to_validity.md)。
