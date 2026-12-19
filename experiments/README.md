@@ -101,3 +101,7 @@ with record_run(experiment, ipv_reply, settings, points, tags) as tap:
 ## 可观测性分析 C3
 
 运行 `python -m experiments.analysis.observability` 从 E0 重建 [C3 表](tables/C3_observability.md)和[推算说明](../docs/reviews/采样可观测性.md)。默认统计严格超过 100 ms 的间隔。可用 `--threshold 80 --fps 30 60 --out logs/c3` 在独立目录扫描。采到回读只表示时间覆盖，不能据此认定疑停或放行 E5。
+
+## 功效分析 C2
+
+运行 `python -m experiments.analysis.power`，用 endpoints、holdout、response 三张历史表重建 [C2](tables/C2_power.md) 和[假设说明](../docs/reviews/样本量与检出能力.md)。用 `--out logs/c2` 可单独复算。仅为设计模拟，不进入论文运行结果表。E5 仍暂缓。

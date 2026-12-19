@@ -55,7 +55,7 @@ def export(base, dest, latex=False):
     tables = {}
     for source in sorted((base / "tables").glob("*.csv")):
         # 成本台账与先验分析不属于按 run_id 索引的实验结果。
-        if source.name in ("C1_cost.csv", "C3_observability.csv"):
+        if source.name in ("C1_cost.csv", "C2_power.csv", "C3_observability.csv"):
             continue
         with source.open(encoding="utf-8-sig", newline="") as file:
             header, *rows = csv.reader(file)

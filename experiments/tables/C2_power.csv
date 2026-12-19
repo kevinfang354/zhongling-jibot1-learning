@@ -1,0 +1,46 @@
+性质,实验,指标,n,单位,单次SD,改善量,T_ms,概率,最小80效应,种子,重复,来源
+"assumption-based simulation, synthetic",E1,同向两遍各点差均≤5 P,1,P,1.3639709185560618,,,0.9913,,20261219,10000,E0 holdout.csv 预测残差 error 样本SD，假设两遍独立正态
+"assumption-based simulation, synthetic",E1,同向两遍各点差均≤5 P,9,P,1.3639709185560618,,,0.9207,,20261219,10000,E0 holdout.csv 预测残差 error 样本SD，假设两遍独立正态
+"assumption-based simulation, synthetic",E1,同向两遍各点差均≤5 P,10,P,1.3639709185560618,,,0.9104,,20261219,10000,E0 holdout.csv 预测残差 error 样本SD，假设两遍独立正态
+"assumption-based simulation, synthetic",E1,同向两遍各点差均≤5 P,11,P,1.3639709185560618,,,0.902,,20261219,10000,E0 holdout.csv 预测残差 error 样本SD，假设两遍独立正态
+"assumption-based simulation, synthetic",E1,同向两遍各点差均≤5 P,1,P,3.5023801430836525,,,0.6864,,20261219,10000,E0 endpoints.csv 002 绝对终差 abs(error) 样本SD，假设两遍独立正态
+"assumption-based simulation, synthetic",E1,同向两遍各点差均≤5 P,9,P,3.5023801430836525,,,0.0337,,20261219,10000,E0 endpoints.csv 002 绝对终差 abs(error) 样本SD，假设两遍独立正态
+"assumption-based simulation, synthetic",E1,同向两遍各点差均≤5 P,10,P,3.5023801430836525,,,0.0235,,20261219,10000,E0 endpoints.csv 002 绝对终差 abs(error) 样本SD，假设两遍独立正态
+"assumption-based simulation, synthetic",E1,同向两遍各点差均≤5 P,11,P,3.5023801430836525,,,0.017,,20261219,10000,E0 endpoints.csv 002 绝对终差 abs(error) 样本SD，假设两遍独立正态
+"assumption-based simulation, synthetic",E2,单次段内下降≥5 P,5,ms,,,200,0.0,,20261219,10000,E0 response.csv 首读与下降延迟同行重抽，假设原删失在各T均不命中
+"assumption-based simulation, synthetic",E2,五次中至少三次命中,5,ms,,,200,0.0,,20261219,10000,E0 response.csv 首读与下降延迟同行重抽，假设原删失在各T均不命中
+"assumption-based simulation, synthetic",E2,单次段内下降≥5 P,5,ms,,,400,0.21108,,20261219,10000,E0 response.csv 首读与下降延迟同行重抽，假设原删失在各T均不命中
+"assumption-based simulation, synthetic",E2,五次中至少三次命中,5,ms,,,400,0.0666,,20261219,10000,E0 response.csv 首读与下降延迟同行重抽，假设原删失在各T均不命中
+"assumption-based simulation, synthetic",E2,单次段内下降≥5 P,5,ms,,,800,0.61642,,20261219,10000,E0 response.csv 首读与下降延迟同行重抽，假设原删失在各T均不命中
+"assumption-based simulation, synthetic",E2,五次中至少三次命中,5,ms,,,800,0.707,,20261219,10000,E0 response.csv 首读与下降延迟同行重抽，假设原删失在各T均不命中
+"assumption-based simulation, synthetic",E2,单次段内下降≥5 P,5,ms,,,1350,0.61642,,20261219,10000,E0 response.csv 首读与下降延迟同行重抽，假设原删失在各T均不命中
+"assumption-based simulation, synthetic",E2,五次中至少三次命中,5,ms,,,1350,0.707,,20261219,10000,E0 response.csv 首读与下降延迟同行重抽，假设原删失在各T均不命中
+"assumption-based simulation, synthetic",E3,配对改善联合检出,10,P,1.3639709185560618,0,,0.0109,3,20261219,10000,E0 holdout.csv 预测残差 error 样本SD，假设独立正态差模型
+"assumption-based simulation, synthetic",E3,配对改善联合检出,10,P,1.3639709185560618,1,,0.1449,3,20261219,10000,E0 holdout.csv 预测残差 error 样本SD，假设独立正态差模型
+"assumption-based simulation, synthetic",E3,配对改善联合检出,10,P,1.3639709185560618,2,,0.5417,3,20261219,10000,E0 holdout.csv 预测残差 error 样本SD，假设独立正态差模型
+"assumption-based simulation, synthetic",E3,配对改善联合检出,10,P,1.3639709185560618,3,,0.8802,3,20261219,10000,E0 holdout.csv 预测残差 error 样本SD，假设独立正态差模型
+"assumption-based simulation, synthetic",E3,配对改善联合检出,10,P,1.3639709185560618,4,,0.9837,3,20261219,10000,E0 holdout.csv 预测残差 error 样本SD，假设独立正态差模型
+"assumption-based simulation, synthetic",E3,配对改善联合检出,10,P,3.5023801430836525,0,,0.0109,7,20261219,10000,E0 endpoints.csv 002 绝对终差 abs(error) 样本SD，假设独立正态差模型
+"assumption-based simulation, synthetic",E3,配对改善联合检出,10,P,3.5023801430836525,2,,0.093,7,20261219,10000,E0 endpoints.csv 002 绝对终差 abs(error) 样本SD，假设独立正态差模型
+"assumption-based simulation, synthetic",E3,配对改善联合检出,10,P,3.5023801430836525,4,,0.3468,7,20261219,10000,E0 endpoints.csv 002 绝对终差 abs(error) 样本SD，假设独立正态差模型
+"assumption-based simulation, synthetic",E3,配对改善联合检出,10,P,3.5023801430836525,5,,0.5199,7,20261219,10000,E0 endpoints.csv 002 绝对终差 abs(error) 样本SD，假设独立正态差模型
+"assumption-based simulation, synthetic",E3,配对改善联合检出,10,P,3.5023801430836525,6,,0.6831,7,20261219,10000,E0 endpoints.csv 002 绝对终差 abs(error) 样本SD，假设独立正态差模型
+"assumption-based simulation, synthetic",E3,配对改善联合检出,10,P,3.5023801430836525,7,,0.8142,7,20261219,10000,E0 endpoints.csv 002 绝对终差 abs(error) 样本SD，假设独立正态差模型
+"assumption-based simulation, synthetic",E3,配对改善联合检出,10,P,3.5023801430836525,9,,0.9547,7,20261219,10000,E0 endpoints.csv 002 绝对终差 abs(error) 样本SD，假设独立正态差模型
+"assumption-based simulation, synthetic",E3,配对改善联合检出,10,P,3.5023801430836525,10,,0.9786,7,20261219,10000,E0 endpoints.csv 002 绝对终差 abs(error) 样本SD，假设独立正态差模型
+"assumption-based simulation, synthetic",E5 暂缓,配对改善联合检出,10,ms,27.544512314546775,0,,0.0109,55,20261219,10000,E0 response.csv first_ms 非空延迟 样本SD，假设独立正态差模型，仅作时长尺度代理，无视频先验
+"assumption-based simulation, synthetic",E5 暂缓,配对改善联合检出,10,ms,27.544512314546775,14,,0.0776,55,20261219,10000,E0 response.csv first_ms 非空延迟 样本SD，假设独立正态差模型，仅作时长尺度代理，无视频先验
+"assumption-based simulation, synthetic",E5 暂缓,配对改善联合检出,10,ms,27.544512314546775,28,,0.2763,55,20261219,10000,E0 response.csv first_ms 非空延迟 样本SD，假设独立正态差模型，仅作时长尺度代理，无视频先验
+"assumption-based simulation, synthetic",E5 暂缓,配对改善联合检出,10,ms,27.544512314546775,41,,0.5542,55,20261219,10000,E0 response.csv first_ms 非空延迟 样本SD，假设独立正态差模型，仅作时长尺度代理，无视频先验
+"assumption-based simulation, synthetic",E5 暂缓,配对改善联合检出,10,ms,27.544512314546775,54,,0.7994,55,20261219,10000,E0 response.csv first_ms 非空延迟 样本SD，假设独立正态差模型，仅作时长尺度代理，无视频先验
+"assumption-based simulation, synthetic",E5 暂缓,配对改善联合检出,10,ms,27.544512314546775,55,,0.8136,55,20261219,10000,E0 response.csv first_ms 非空延迟 样本SD，假设独立正态差模型，仅作时长尺度代理，无视频先验
+"assumption-based simulation, synthetic",E5 暂缓,配对改善联合检出,10,ms,27.544512314546775,69,,0.9444,55,20261219,10000,E0 response.csv first_ms 非空延迟 样本SD，假设独立正态差模型，仅作时长尺度代理，无视频先验
+"assumption-based simulation, synthetic",E5 暂缓,配对改善联合检出,10,ms,27.544512314546775,82,,0.986,55,20261219,10000,E0 response.csv first_ms 非空延迟 样本SD，假设独立正态差模型，仅作时长尺度代理，无视频先验
+"assumption-based simulation, synthetic",E5 暂缓,配对改善联合检出,10,ms,103.36416585239446,0,,0.0109,203,20261219,10000,E0 response.csv drop5_ms 非空延迟 样本SD，假设独立正态差模型，仅作时长尺度代理，无视频先验
+"assumption-based simulation, synthetic",E5 暂缓,配对改善联合检出,10,ms,103.36416585239446,51,,0.0736,203,20261219,10000,E0 response.csv drop5_ms 非空延迟 样本SD，假设独立正态差模型，仅作时长尺度代理，无视频先验
+"assumption-based simulation, synthetic",E5 暂缓,配对改善联合检出,10,ms,103.36416585239446,102,,0.258,203,20261219,10000,E0 response.csv drop5_ms 非空延迟 样本SD，假设独立正态差模型，仅作时长尺度代理，无视频先验
+"assumption-based simulation, synthetic",E5 暂缓,配对改善联合检出,10,ms,103.36416585239446,152,,0.5443,203,20261219,10000,E0 response.csv drop5_ms 非空延迟 样本SD，假设独立正态差模型，仅作时长尺度代理，无视频先验
+"assumption-based simulation, synthetic",E5 暂缓,配对改善联合检出,10,ms,103.36416585239446,202,,0.7969,203,20261219,10000,E0 response.csv drop5_ms 非空延迟 样本SD，假设独立正态差模型，仅作时长尺度代理，无视频先验
+"assumption-based simulation, synthetic",E5 暂缓,配对改善联合检出,10,ms,103.36416585239446,203,,0.8007,203,20261219,10000,E0 response.csv drop5_ms 非空延迟 样本SD，假设独立正态差模型，仅作时长尺度代理，无视频先验
+"assumption-based simulation, synthetic",E5 暂缓,配对改善联合检出,10,ms,103.36416585239446,254,,0.9371,203,20261219,10000,E0 response.csv drop5_ms 非空延迟 样本SD，假设独立正态差模型，仅作时长尺度代理，无视频先验
+"assumption-based simulation, synthetic",E5 暂缓,配对改善联合检出,10,ms,103.36416585239446,304,,0.9841,203,20261219,10000,E0 response.csv drop5_ms 非空延迟 样本SD，假设独立正态差模型，仅作时长尺度代理，无视频先验
