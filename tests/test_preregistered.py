@@ -46,8 +46,7 @@ def synthetic(base, n, fault=None, single=False):
             tags["stall_rule"] = "synthetic-v1"
         if n == 5:
             tags.update(firmware_sha256=("a" if group == "G" else "b")*64,
-                        stall_rule=dict(frozen=True, span_px=1, min_pause_ms=80, max_gap_ms=40,
-                                        windows_ms=[[0, 120]]))
+                        stall_rule=json.loads((Path(__file__).parent/"fixtures/synthetic_e5_rule.json").read_bytes()))
         meta = dict(experiment=exp, tags=tags, commit="a"*40, dirty=False, ipv="@IPV2!",
                     settings={"synthetic": True}, recording_sha256="b"*64,
                     started_at=f"2026-01-01T00:00:{i:02d}+00:00")

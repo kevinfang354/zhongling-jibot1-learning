@@ -66,11 +66,15 @@ def export(base, dest, latex=False):
         tables[source.stem] = header, rows, source.name
     if summaries:
         tables["runs"] = ["run_id", "实验", "原始状态", "事件数", "原因"], summaries, "summary.json"
+    render(tables, dest, latex)
+
+
+def render(tables, dest, latex, notice=None):
     dest.mkdir(parents=True, exist_ok=True)
     for name, (header, rows, source) in tables.items():
         historic = rows and all(str(r[header.index("run_id")]).startswith("E0-") for r in rows)
         label = "E0 历史示例 / 基线" if historic else "运行台账（含失败，按分析判据解读）"
-        title = f"{label} · {source}"
+        title = f"{notice or label} · {source}"
         body = [header, ["---"] * len(header), *rows]
         lines = ["| " + " | ".join(map(md, r)) + " |" for r in body]
         (dest / (name + ".md")).write_text("# " + title + "\n\n" + "\n".join(lines) + "\n",

@@ -105,3 +105,7 @@ with record_run(experiment, ipv_reply, settings, points, tags) as tap:
 ## 功效分析 C2
 
 运行 `python -m experiments.analysis.power`，用 endpoints、holdout、response 三张历史表重建 [C2](tables/C2_power.md) 和[假设说明](../docs/reviews/样本量与检出能力.md)。用 `--out logs/c2` 可单独复算。仅为设计模拟，不进入论文运行结果表。E5 仍暂缓。
+
+## 上机前离线演练
+
+运行 `python tools/rehearse.py --out <空目录>`，默认 logs/rehearsal/。重跑另选空目录，核对 report.json。仅 002 合成网格，参数和读数均为接口测试常量。计划包带 synthetic 标记，不能直接交预检。E5 只读取原预注册测试的固定合成夹具，不读写现场规则或冻结候选。临时论文表仅复用排版，正式导出仍拒绝合成运行。

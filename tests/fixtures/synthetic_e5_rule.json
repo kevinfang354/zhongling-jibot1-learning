@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "frozen": true,
+  "span_px": 1,
+  "min_pause_ms": 80,
+  "max_gap_ms": 40,
+  "windows_ms": [
+    [
+      0,
+      120
+    ]
+  ]
+}
