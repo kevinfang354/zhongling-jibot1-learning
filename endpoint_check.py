@@ -15,6 +15,8 @@ from board_recovery import check_board
 from route_template import solve_pose
 from sparse_board import tool_pitch
 from validate_model import firmware_tip
+from endpoint_state import SnapshotState, within_limits
+import hold_guard
 
 
 def fingerprint(points):
@@ -89,6 +91,8 @@ def project(board, pixel):
 
 def preview(q, xy):
     """Damped, bounded model preview. Never feed this result to the controller."""
+    if not np.isfinite(xy).all() or not np.linalg.norm(xy):
+        return None
     tip = np.array(firmware_tip(q))
     pitch = tool_pitch(q)
     for fraction in (.35,.20,.10):
@@ -98,8 +102,8 @@ def preview(q, xy):
         solved, _, _ = solve_pose(q, target, pitch)
         dq = np.subtract(solved, q[:4])
         achieved = np.subtract(firmware_tip(solved), tip)
-        if (np.max(abs(dq))<=8 and np.max(abs(dq))>0 and abs(achieved[2])<=.5
-                and np.linalg.norm(achieved[:2]-step)<.65 and np.linalg.norm(achieved[:2])<=3
+        if (within_limits(dq, achieved) and not hold_guard.warning([q, solved])
+                and np.linalg.norm(achieved[:2]-step)<.65
                 and abs(tool_pitch(solved)-pitch)<.35 and np.linalg.norm(xy+achieved[:2])<np.linalg.norm(xy)):
             return dict(delta_p=dq.tolist()+[0,0], model_step=achieved.round(2).tolist())
     return None
@@ -130,7 +134,7 @@ def compare(ref, sample, board, sparse, confirmed):
         return hold("指尖间距、方向或开合变化大，先核对夹爪姿态。")
     if abs(delta[2])>4 or abs(tool_pitch(q)-tool_pitch(q0))>2 or abs(q[4]-q0[4])>14:
         return hold("高度或腕角差异大，顶视图有视差。仅报告像素与模型误差。")
-    if not confirmed or not ref["cal"] or ref["cal"]!=sample["cal"]:
+    if confirmed is not True or not ref["cal"] or ref["cal"]!=sample["cal"]:
         return hold("当前四点标定未核实或已变化，仅报告像素和模型偏差。")
     try:
         coords = [project(board,p) for p in (a,b)]
@@ -153,11 +157,10 @@ def compare(ref, sample, board, sparse, confirmed):
     return hold("两路方向一致，仅预览一次 XY 修正，未下发。" if result["preview"] else "没有满足约束的微调解。")
 
 
-class EndpointCheck:
+class EndpointCheck(SnapshotState):
     def __init__(self):
         self.lock = threading.Lock()
-        self.reference = None
-        self.pending = None
+        super().__init__()
 
     def context(self, bridge, vision):
         points = bridge.last_recording
@@ -221,11 +224,6 @@ class EndpointCheck:
         self.pending=(time.monotonic(),shot)
         return dict(shot,image=base64.b64encode(jpeg).decode(),ref=self.match(shot))
 
-    def match(self,shot):
-        r=self.reference
-        if r and all(r[k]==shot[k] for k in ("track","session","size")):
-            return r
-
     def handle(self,bridge,vision,body):
         if not self.lock.acquire(False):
             raise ValueError("正在采集，请稍等。")
@@ -235,11 +233,9 @@ class EndpointCheck:
                 return self.capture(bridge,vision)
             if action not in ("reference","compare") or not self.pending:
                 raise ValueError("请先采集一帧。")
-            at,shot=self.pending
             points,board,session,cal=self.context(bridge,vision)
-            if (body.get("token")!=shot["token"] or time.monotonic()-at>90 or session!=shot["session"]
-                    or cal!=shot["cal"] or fingerprint(points)!=shot["track"]):
-                raise ValueError("定格帧已过期或场景变化，请重新采集。")
+            shot = self.validate(body.get("token"), time.monotonic(), session, cal,
+                                 fingerprint(points), board.vertices)
             dots=body.get("dots")
             auto=dots is None and shot["dots"] is not None
             if auto:
