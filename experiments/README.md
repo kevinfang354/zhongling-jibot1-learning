@@ -55,7 +55,7 @@ with Recorder.start_run("E2", ipv_reply, settings, points, tags) as run:
 5. [e5.py](analysis/e5.py) → E5_firmware。仍暂停。tags.group 为 G/E，各 10 次，固定 pair、condition，分别留 firmware_sha256、实际 IPV、commands 的启动 packet 帧及 summary.start_ack，实验组另留 summary.ipev。lease_ok、no_late_abort、estop_verified、no_extra_compensation 须真。当前只接受 vision.source=side_video 且 synchronized、fixed_view 为真。开跑前在 tags.stall_rule 冻结 span_px、min_pause_ms、max_gap_ms、windows_ms（仅包含预期运动，排除计划保持）与 frozen=true。vision.windows 每项含 start_ms、end_ms 和 samples=[[相对毫秒,002 跟踪点沿运动方向的像素坐标],…]。边界必须覆盖，不插帧，过大间隔整次无效。窗内像素极差不超限且时长达阈值的区间取并集累计 ms。主指标疑停累计 ms。待实物标尺、帧率和噪声确定阈值与同步方案，未定不得启动。被动总线尚无独立实测解码合同。
 6. [e6.py](analysis/e6.py) → E6_grasp。仅首次 n=1。tags.cell、template_id，vision.offset_xy_mm、final_location 和 four_points_stable、unique_yellow、hover_aligned、confirmed，summary 的 jaw_verified、return_authorized、no_contact、no_slip、returned_with_block 必填。任一检查非真即失败。记录平面范数、六轴误差及最终位置，不推断多格成功率。
 
-以上字段须由后续采集端写入，记录器不自动判定安全、分组、标尺、视频同步或停顿。人工确认、独立断动力和每份 SOP 前置条件仍有效。所有样本量及阈值是方案值，未产生 E1–E6 实测结果。
+以上字段须由采集端与人工判读共同写入，记录器不自动判定安全、分组、标尺、视频同步或停顿。人工确认、独立断动力和每份 SOP 前置条件仍有效。所有样本量及阈值是方案值，未产生 E1–E6 实测结果。
 
 ## 数据合同 v2 与校验器
 
@@ -65,3 +65,20 @@ with Recorder.start_run("E2", ipv_reply, settings, points, tags) as run:
 - 正式准入只接受 ok、estop=false、safety_ok=true。failed 或 aborted 必留 reason，安全未知保留 null，均不能通过。packet 的 axis、p、duration_ms 为空，frame 必填。仅 E2 允许带 reason 的空读参与判读。synthetic 仅供隔离测试。
 - 除 batch、condition，E1 补 start_p、direction、sweep 和三项保持检查，E2 补 start_p。E3/E5/E6 明记 nominal_p、settled 和逐条 endpoint 标志。E3 增配对、组别、疑停版本、指令、疑停时长及标定和禁动判读。仅 preview 写视觉复核，可测时两组 XY 同时给出，不可测时 vision_xy_mm 为 null 且 preview_available=false。E1、E2 及 E3 其余组 vision 为 null。
 - E4 增 pose、power、sample_s 和标尺帧，E5 增配对、组别、镜像摘要、启动帧及应答、保护检查、冻结规则和同步窗口，E6 增格号、模板、视觉定位及带回检查。具体键名见上表和分实验判据。E5 阈值未定，仍暂缓。
+
+## 单次采集与绑定
+
+在独立授权、核实 IPV、核对设置与输入点列后，由采集程序调用。以下为接口示意，使用现场实参，不负责开串口或运行路线。
+
+```python
+from experiments.binding import record_run
+
+with record_run(experiment, ipv_reply, settings, points, tags) as tap:
+    # 此处由调用方完成一次授权的观测，结束事件生产后才收尾。
+    errors = tap.finish(ok=session_ok, estop=estop_observed, safety_ok=safety_review,
+                        reason=stage_and_reason, vision=measurements, **sop_summary)
+```
+
+- 运行目录为 experiments/runs/E*/<run_id>/，逐次备份。绑定任选其一，执行或点动在启动前用 `tap.bind(session)`，Bridge 构造时传 `tap=tap`。完成回调已给结果时可省 ok。停采并确认生产者不再写入后才能 finish。安全项由现场提供，未知填 None，不能以命令完成代替。异常和未收尾为 aborted，errors 非空禁止采纳。
+- 时钟默认自建档起计毫秒，或传 clock 为单调毫秒函数。单轴位置帧存 target，组帧、KMS、IP 控制和停止等保留原 packet，包括原时长。PRAD、BUS 按解析结果存 read，失败保留 null 和原因。IPQ 无实测含义。E4 静态独立采样可逐条用 `tap.read(axis, p, sample_s=sec)`。专门的终点三读逐条标 endpoint=True，summary.endpoint_reads 按轴保存原序列。禁止重复接入同一读数。
+- `tap.compare(ref, sample, board, sparse, confirmed)` 返回原定格复核结果并暂存视觉字段，收尾时可用补齐元数据的 vision。通用点动、执行与普通回放并不保证 SOP 所需的三读或单条命令，不能补造数据。网页未默认启用，人工阶段、标尺、分组和视频仍由调用方提供。上机前须在独立测试目录检查写盘和备份能力。

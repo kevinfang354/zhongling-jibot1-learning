@@ -177,7 +177,8 @@ class SharedState:
 class Bridge(threading.Thread):
     """唯一的串口线程：执行命令、轮询位置，避免多线程争用 COM 口。"""
 
-    def __init__(self, state: SharedState, vision=None):
+    def __init__(self, state: SharedState, vision=None, *, tap=None):
+        self.tap = tap
         super().__init__(daemon=True, name="jibot-serial")
         self.state = state
         self.vision = vision
@@ -340,7 +341,7 @@ class Bridge(threading.Thread):
         self.device = device
         time.sleep(0.15)
         device.reset_input_buffer()
-        device.write(b"$GETA!")
+        self._write(b"$GETA!")
         buf = self._read_until(lambda data: b"AAA" in data, timeout=1.2)
         if b"AAA" not in buf:
             self._fail(f"{port} 没有回应握手（收到 {buf!r}）", quiet=quiet)
@@ -431,6 +432,8 @@ class Bridge(threading.Thread):
             self.state.checked_end = None
 
     def _fail(self, message: str, quiet: bool = False) -> None:
+        if self.tap is not None:
+            self.tap.fail("串口", message)
         if self.state.teaching:
             # 掉线时舵机可能还处于卸力状态，重连成功后要补一次上锁。
             self.reconnect_lock = True
@@ -442,15 +445,25 @@ class Bridge(threading.Thread):
         if not quiet:
             self.state.add_log(message, "error")
 
+    def _write(self, frame):
+        n = self.device.write(frame)
+        if self.tap is not None:
+            self.tap.sent(frame, n)
+
+    def _observe_read(self, axis, pulse, buf):
+        if self.tap is not None:
+            self.tap.read(axis, pulse, endpoint=(self.playback or {}).get("phase") == "finish",
+                          reason="回包无效" if buf else "回读超时")
+
     def _send(self, frame: bytes) -> None:
         if self.device is not None:
-            self.device.write(frame)
+            self._write(frame)
 
     def _send_group(self, frames: list[str]) -> None:
         """把多条 # 指令包进 {} 一次发出，避免固件 uart1_get_ok 忙时丢帧。"""
         if self.device is None or not frames:
             return
-        self.device.write(protocol.group(frames))
+        self._write(protocol.group(frames))
 
     def _send_pose_group(self, values, duration: int) -> None:
         """Send 000 alone, then 001-005 as one group after a short frame gap.
@@ -496,7 +509,7 @@ class Bridge(threading.Thread):
             return b""
         self.device.reset_input_buffer()
         started = time.monotonic()
-        self.device.write(frame)
+        self._write(frame)
         # 回包以 ! 结束（#001P2213!、#005PULK!、@BUS:...!），后面可能跟 \r\n，
         # 不能要求 endswith("!")，否则每次都要等满超时。
         buf = self._read_until(lambda data: b"!" in data, timeout)
@@ -523,6 +536,7 @@ class Bridge(threading.Thread):
     def _read_axis(self, axis: int, timeout=PRAD_TIMEOUT) -> int | None:
         buf = self._query(protocol.prad(axis), timeout)
         pulse = protocol.read_value(axis, buf)
+        self._observe_read(axis, pulse, buf)
         with self.state.lock:
             self.state.ok[axis] = pulse is not None
         if pulse is not None:
@@ -538,12 +552,14 @@ class Bridge(threading.Thread):
         if self.ip_version == 2:
             buf = self._query(b"#000PRAD!", PRAD_TIMEOUT, report_latency=False)
             pulse = self._base_value(buf)
+            self._observe_read(0, pulse, buf)
         if pulse is None:
             self.base_source = "诊断回读"
             buf = self._query(b"$BUS:000!", BUS_TIMEOUT, report_latency=False)
             match = BUS_HEX_RE.search(buf)
             if match and len(match.group(1)) % 2 == 0:
                 pulse = self._base_value(bytes.fromhex(match.group(1).decode("ascii")))
+            self._observe_read(0, pulse, buf)
         self.base_elapsed_ms = (time.monotonic() - started) * 1000
         busy = b"@BUS_BUSY!" in buf
         with self.state.lock:
@@ -757,7 +773,7 @@ class Bridge(threading.Thread):
                 self.corrections.clear()
                 return
             self.device.reset_input_buffer()
-            self.device.write(protocol.position(axis, corrected, duration).encode("ascii"))
+            self._write(protocol.position(axis, corrected, duration).encode("ascii"))
             if axis == 0:
                 self._start_base_motion(corrected, duration)
             item["attempts"] += 1
@@ -826,7 +842,7 @@ class Bridge(threading.Thread):
             return
         frame = protocol.position(axis, pulse, duration).encode("ascii")
         self.device.reset_input_buffer()
-        self.device.write(frame)
+        self._write(frame)
         # 不预写目标值：画面只显示实测位置，避免“先跳到目标再跳回来”。
         if axis == 0:
             self._start_base_motion(pulse, duration)
@@ -1073,7 +1089,7 @@ class Bridge(threading.Thread):
                 frame = f"#{axis:03d}PULK!"
                 for _ in range(2):
                     self.device.reset_input_buffer()
-                    self.device.write(frame.encode("ascii"))
+                    self._write(frame.encode("ascii"))
                     buf = self._read_until(lambda data: b"!" in data, 0.08)
                     if b"PULK!" in buf:
                         delivered += 1
@@ -1559,6 +1575,8 @@ class Bridge(threading.Thread):
     def _cancel_playback(self, reason: str) -> None:
         if self.playback is None:
             return
+        if self.tap is not None:
+            self.tap.fail("复现", reason)
         self.playback = None
         with self.state.lock:
             self.state.playing = False
@@ -1793,6 +1811,10 @@ class Bridge(threading.Thread):
                 else:
                     pb.update(phase="move", measured=[])
                 return
+            if self.tap is not None:
+                self.tap.result = not bad
+                if bad:
+                    self.tap.fail("终点", report)
             self.playback = None
             self._watch(target,"复现终点",.15)
             with self.state.lock:

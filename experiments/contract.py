@@ -216,6 +216,11 @@ def check(folder, files, experiment=None):
             if t < last:
                 errors.append(f"seq {i} t_ms 回退")
             last = t
+    if not errors and "endpoint_reads" in s:
+        expected = [[r["p"] for r in reads if r["axis"] == axis and r.get("endpoint") is True]
+                    for axis in range(6)]
+        if expected != s["endpoint_reads"]:
+            errors.append("summary.endpoint_reads 与 trace 不符")
     if not errors and not old:
         try:
             MODULES[exp].measure(Run(meta, tags, s, v, commands, reads))

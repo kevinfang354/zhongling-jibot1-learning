@@ -11,7 +11,7 @@
 | [E5](../experiments/E5_固件AB.md) 暂缓，需 E2 支持换段假设及 E3 基线 | 先看[候选评审](reviews/002_实验固件_候选修复.md)。需 Keil 复编、板端最坏延时与独立急停验收、可回滚镜像、同步侧视预注册。仅由用户明确确认后自行烧录 | e5.py → E5_firmware.csv | 板端调度与实物疑停 |
 | [E6](../experiments/E6_首次抓取.md) 依赖 E4、E1、重新标定和选定固件下的空载验收 | E5 未放行时只考虑已验收的生产路径。核清 005 闭合冲突，分阶段确认悬停、夹取和带物回程。首次失败亦是结果 | e6.py → E6_grasp.csv | 首次个案与失败讨论 |
 
-各模块位于 experiments/analysis/。在根目录按顺序运行 python -m experiments.analysis.e4 等，生成 experiments/tables/ 中的 CSV 与同名 Markdown，图在 experiments/figures/。再运行 python tools/export_paper_assets.py --latex，按 run_id 回查。详见[字段及判据](../experiments/README.md)。采集端尚未自动绑定，上机前须验证每种成功与失败记录均能落盘。
+各模块位于 experiments/analysis/。在根目录按顺序运行 python -m experiments.analysis.e4 等，生成 experiments/tables/ 中的 CSV 与同名 Markdown，图在 experiments/figures/。再运行 python tools/export_paper_assets.py --latex，按 run_id 回查。详见[字段及判据](../experiments/README.md)。可选采集绑定已做假链路落盘检查，现场仍须核验接线、计时与备份。
 
 ## 成本研究的下一份协议
 
