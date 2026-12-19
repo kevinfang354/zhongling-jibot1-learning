@@ -97,3 +97,7 @@ with record_run(experiment, ipv_reply, settings, points, tags) as tap:
 - E2 传正整数 step_p 与已核定 start_p，按最短 T 限制下行步长，分块打乱时长，每次回起点另行确认。E3 每个 pair 内打乱三个组。两种计划都避免跨块相邻重复，均不调用设备。
 - 先备妥 experiments/runs 和独立备份目录。用 `python tools/preflight.py --dry-run --experiment E4 --backup <目录> --min-bytes <预算字节>` 做离线检查。E1–E3 另加 `--plan <文件>`。两处均查剩余空间和权限，不写测试文件，不能证明实际介质可持久化。E4 首次只做静态测高，E5 不在预检放行范围。
 - 仅现场人员可在独占端口、控制器空闲、无板端任务时将 --dry-run 换成 --port 及实际端口名。逐项确认急停、独立断动力、全程净空和手撤离。只查 IPV 和各轴一次，IP1 的 000 用 BUS 诊断，IP2 用 PRAD。任何失败仅报告，不切模式、不清零、不写参数、不自动重试。检查后关闭端口。重新连接、状态变化或保护报警须重新人工审核。
+
+## 可观测性分析 C3
+
+运行 `python -m experiments.analysis.observability` 从 E0 重建 [C3 表](tables/C3_observability.md)和[推算说明](../docs/reviews/采样可观测性.md)。默认统计严格超过 100 ms 的间隔。可用 `--threshold 80 --fps 30 60 --out logs/c3` 在独立目录扫描。采到回读只表示时间覆盖，不能据此认定疑停或放行 E5。
