@@ -88,3 +88,12 @@ with record_run(experiment, ipv_reply, settings, points, tags) as tap:
 ## C1 跨格成本
 
 按[协议](../docs/protocols/跨格成本对照.md)复制 [JSON 空台账](templates/C1_cost.json)，执行 `python -m experiments.analysis.cost <台账.json>` 重建 tables/C1_cost.csv 和同名 Markdown。按台账 id 回查，空表不代表零成本。
+
+## 计划与预检
+
+在干净的采集提交上运行 `python -m experiments.plans E3`，或 `python -m experiments.plans E1 --params '<JSON对象>'`（E2 同理）。把标准输出作为 UTF-8 JSON 保存到仓库外，保留独立登记的 manifest 摘要。使用相同 Python 版本，seed 来自 analysis.common。去掉 manifest.sha256 后对键排序、紧凑 UTF-8 JSON 取 SHA256。预检用当前提交和参数重建全文，仍需人工对照已冻结摘要，防止换用另一份自洽计划。
+
+- E1 的 safe 按字符串轴号 0 至 5 提供各轴已核定的 [低侧进入点, 网格下端, 网格上端, 高侧进入点]，count 为 9–11。按 SOP 轴序，每遍正扫再反扫。outside_entry 指换向前另行核实起点。required_start_p 为计划要求，tags.start_p 必须另取实测。只有脉冲范围不足以证明安全。另按 RATE、ACCEL 与净空审核时长。
+- E2 传正整数 step_p 与已核定 start_p，按最短 T 限制下行步长，分块打乱时长，每次回起点另行确认。E3 每个 pair 内打乱三个组。两种计划都避免跨块相邻重复，均不调用设备。
+- 先备妥 experiments/runs 和独立备份目录。用 `python tools/preflight.py --dry-run --experiment E4 --backup <目录> --min-bytes <预算字节>` 做离线检查。E1–E3 另加 `--plan <文件>`。两处均查剩余空间和权限，不写测试文件，不能证明实际介质可持久化。E4 首次只做静态测高，E5 不在预检放行范围。
+- 仅现场人员可在独占端口、控制器空闲、无板端任务时将 --dry-run 换成 --port 及实际端口名。逐项确认急停、独立断动力、全程净空和手撤离。只查 IPV 和各轴一次，IP1 的 000 用 BUS 诊断，IP2 用 PRAD。任何失败仅报告，不切模式、不清零、不写参数、不自动重试。检查后关闭端口。重新连接、状态变化或保护报警须重新人工审核。

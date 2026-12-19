@@ -2,6 +2,8 @@
 
 目前只具备历史 E0、合成测试和虚拟总线证据。以下顺序是拟定计划。每阶段单独授权，先备份原件、核验停止和独立断动力能力。原 142 点录制禁止回放，109 点交接录制也不自动放行。任何异常停止并留档，不自动复位、加量或重试，不手推带电关节。
 
+开跑前先在干净提交上复核[清单和只读预检](../experiments/README.md#计划与预检)。先用 tools/preflight.py --dry-run 搭配独立备份路径与磁盘预算核对本地条件。E4 从当前静止姿态开始，不生成运动计划。后续逐阶段核定安全区和参数后，用 experiments.plans 冻结 E1–E3 序列，现场由用户在独占串口、人工清单逐项确认后做只读查询。失败停查，不复位、不补发，预检通过不替代逐次授权。
+
 | 顺序与依赖 | 交付及进入下一阶段的依据 | 分析模块和产物 | [论文章节](paper/outline.md) |
 |---|---|---|---|
 | [E4](../experiments/E4_重力下沉.md) 先在当前静止高净空姿态建立实物基准 | 独立侧视标尺、同一工具点与桌面零位、量具界、肩肘腕三读。量具无法证明净空即停，保留 18 mm 模型预留 | e4.py → E4_height.csv、E4_height.svg | 静态保持、几何误差 |
@@ -13,7 +15,7 @@
 
 各模块位于 experiments/analysis/。在根目录按顺序运行 python -m experiments.analysis.e4 等，生成 experiments/tables/ 中的 CSV 与同名 Markdown，图在 experiments/figures/。再运行 python tools/export_paper_assets.py --latex，按 run_id 回查。详见[字段及判据](../experiments/README.md)。可选采集绑定已做假链路落盘检查，现场仍须核验接线、计时与备份。
 
-## 成本研究的下一份协议
+## [跨格成本对照预注册](protocols/跨格成本对照.md)
 
 E6 只是一例。跨格主张需先登记格集、物块、操作者、示范起止、相同验收标准和每格尝试预算，再在相同条件下交错比较模板迁移与逐格重教。
 
@@ -26,4 +28,4 @@ E6 只是一例。跨格主张需先登记格集、物块、操作者、示范�
 
 ## 本轮离线交接
 
-增量包位于 logs/astra_run/Jibot1-handoff-r2.bundle，基线 b16f6ad。先用 git bundle verify 和 git bundle list-heads 核对。旧 tools/accept_history.py 固定为更早的基线，不能直接接入本包。在独立干净的 b16f6ad 克隆可从包的绝对路径 fetch refs/heads/main 后仅快进至 FETCH_HEAD。当前工作树已经带有改动，禁止强制覆盖工作文件，保留未跟踪提示词。接入后复核 git status 和全量测试，正式运行须记录干净提交。
+增量包 logs/astra_run/Jibot1-handoff-r3.bundle 基于 b7c9b1e。用 git bundle verify 和 git bundle list-heads 核对后，在独立干净的基线克隆中从包的绝对路径 fetch refs/heads/main，仅允许快进至 FETCH_HEAD。旧接入脚本固定了更早的基线。保留未跟踪提示词，不强制覆盖工作树。原 F: 树同步内容后仍带未提交文件，应在已接入提交的干净副本中预检与采集。
