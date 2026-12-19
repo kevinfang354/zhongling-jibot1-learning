@@ -10,6 +10,7 @@ firmware IK's narrow joint window.
 import math
 
 import numpy as np
+import hold_guard
 
 from validate_model import firmware_angles, firmware_tip
 
@@ -213,6 +214,7 @@ def choose_plan(routes, board, sparse, target_cell, target_grid, template=None):
                 raise ValueError(f"录制含回撤，终点偏离 {audit['raw_end_mm']} mm。"
                                  f"最近帧在 {audit['closest_s']} 秒，请标记夹取点后重新保存路线。")
             plan = _solve_route(points,grid,target_grid,sparse,board,_route_speed(points))
+            hold_guard.require(p["pulses"] for p in plan["points"])
             end, pitch = _pose(plan["points"][-1]["pulses"])
             target = sparse.predict(board,target_grid)
             dist = math.dist(end,target["pick"])

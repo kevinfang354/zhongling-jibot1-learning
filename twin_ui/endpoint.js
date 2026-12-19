@@ -235,10 +235,11 @@
   async function measure(action){
     if(busy)return;
     if(action==="reference"&&!confirm("确认黄点在两侧指尖，且当前是正确的示教终点？本次服务内旧参考将被替换。"))return;
+    if(action==="compare"&&!confirm("请确认四点、相机与棋盘未移动，姿态一致。仅测量与预览，不下发动作。"))return;
     if(action==="capture"){LivePair.manual.clear();clear();}
     busy=true;const g=++generation;buttons();say(action==="capture"?"采集中，请保持静止约 2 秒…":"正在核对…");
     try{
-      const r=await api("/api/endpoint-check",{action,token:shot?.token,dots:manual?dots:null});
+      const r=await api("/api/endpoint-check",{action,token:shot?.token,dots:manual?dots:null,confirmed:action==="compare"});
       if(g!==generation||!active())return;
       if(action==="capture"){
         const bitmap=await createImageBitmap(await (await fetch("data:image/jpeg;base64,"+r.image)).blob());

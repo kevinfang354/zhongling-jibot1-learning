@@ -1580,14 +1580,8 @@ class Bridge(threading.Thread):
                     self.state.add_log("长段对照需要 IP2，未发送动作", "warn")
                     return
                 if trial:
-                    lab=self.trial_lab.status(self.last_recording)
-                    profile,shift,version=trial
-                    if (not lab['ready'] or (lab['rows'][-1]['id'] if lab['rows'] else '')!=version
-                            or (profile=='C' and (not shift or shift!=lab['offset']))
-                            or (profile=='D' and (shift!=-8 or lab.get('phase_d')!=-8))
-                            or (profile=='R' and (not shift or shift!=lab.get('repeat')))):
-                        raise ValueError("实验数据已更新或不满足补偿条件，请刷新标定页")
-                    points,events=self.trial_lab.plan(self.last_recording,'C' if profile=='R' else profile,shift)
+                    profile, shift, _ = trial
+                    points, events = self.trial_lab.approved_plan(self.last_recording, trial)
                 else:
                     points, events = native_replay.plan(self.last_recording)
             elif firmware:
@@ -2455,6 +2449,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.bridge.submit("replay", speed=.5, firmware=True)
                 self._json({"ok": True})
             elif path == "/api/teach/replay":
+                if body.get("confirmed") is not True:
+                    raise ValueError("请先确认空载、全程净空、手已移开且可随时断电")
                 speed = float(body.get("speed", 1.0))
                 self.bridge.submit("replay", speed=speed)
                 self._json({"ok": True})

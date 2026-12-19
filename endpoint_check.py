@@ -255,7 +255,8 @@ class EndpointCheck(SnapshotState):
                 if not ref:
                     raise ValueError("本次相机与轨迹尚无示教参考。")
                 with vision.lock:
-                    answer=compare(ref,item,board,vision.sparse,vision.placement_ok)
+                    answer=compare(ref,item,board,vision.sparse,
+                                   vision.placement_ok and body.get("confirmed") is True)
                 answer["ref"]=ref
             self.pending=None
             return answer

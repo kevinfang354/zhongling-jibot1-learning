@@ -262,3 +262,14 @@ def save(row,trace,checks,raw):
     write(row['id']+'.json',dict(summary=row,trace=trace,checks=checks,recording=raw))
     write('index.json',rows+[row])
 
+
+
+def approved_plan(raw, trial):
+    profile, shift, version = trial
+    current = status(raw)
+    if (not current['ready'] or (current['rows'][-1]['id'] if current['rows'] else '') != version
+            or (profile == 'C' and (not shift or shift != current['offset']))
+            or (profile == 'D' and (shift != -8 or current.get('phase_d') != -8))
+            or (profile == 'R' and (not shift or shift != current.get('repeat')))):
+        raise ValueError("旧实验数据已更新或不满足补偿条件")
+    return plan(raw, 'C' if profile == 'R' else profile, shift)

@@ -520,14 +520,14 @@ async function onReplayClick() {
     return;
   }
   const speed = (board || native) ? .5 : Number($("#replaySpeed").value) || 1;
-  if (smooth && !confirm("将先直达示教起点，再运行 IP2 柔顺插补。首尾空等缩短至最多约 0.5 秒，运动可能比原先更早开始。保留中途停留，局部调整关节轨迹。请先空载，确认回起点和全程无障碍。执行中显示计划位置，可按 Esc 停止。")) return;
+  if (smooth && !confirm("将先直达示教起点，再运行 IP2 柔顺插补。首尾空等缩短至最多约 0.5 秒，运动可能比原先更早开始。保留中途停留，局部调整关节轨迹。请确认空载、回起点和全程净空、手已移开且可随时断电。执行中显示计划位置，可按 Esc 停止。")) return;
   if (native && !confirm("仅做空载对照。电脑先将机械臂移到示教起点，再按较长的舵机指令复现，首尾等待缩短，夹爪仍会开合。此模式不使用板上心跳，电脑断联时已发动作仍可能继续。请确认夹爪空载、全程与桌面和障碍物有间隙、手已移开，能够随时切断动力。确认后开始。")) return;
-  if (!native && !smooth && !confirm(`${board ? "STM32 板上插补（需 IP1 或 IP2 固件，执行时显示计划位置）。" : "电脑分段复现（未启用板上插补）。"}将先直达示教起点，再连贯复现 ${state.savedPoints} 点。速度上限 ${speed}×，预计至少 ${(state.savedSeconds/speed).toFixed(1)} 秒，另计回位和限速。请确认回起点和复现的整条路径都已清空。`)) return;
+  if (!native && !smooth && !confirm(`${board ? "STM32 板上插补（需 IP1 或 IP2 固件，执行时显示计划位置）。" : "电脑分段复现（未启用板上插补）。"}将先直达示教起点，再连贯复现 ${state.savedPoints} 点。速度上限 ${speed}×，预计至少 ${(state.savedSeconds/speed).toFixed(1)} 秒，另计回位和限速。请确认空载、回起点和复现全程净空、手已移开且可随时断电。`)) return;
   try {
     if (native) await api("/api/teach/native", {confirmed:true, unloaded:true});
     else if (smooth) await api("/api/teach/smooth", {confirmed: true});
     else if (board) await api("/api/teach/board", {confirmed: true});
-    else await api("/api/teach/replay", { speed });
+    else await api("/api/teach/replay", { speed, confirmed: true });
     toast(native ? "已请求电脑长段对照，观察运行日志" : smooth ? "已请求 IP2 柔顺插补，请查看运行日志" : board ? "已请求 STM32 板上插补，请查看运行日志" : "已请求电脑分段复现，请查看运行日志", "info", 3800);
     setTimeout(poll, 500);
   } catch (error) {

@@ -33,11 +33,12 @@ def synthetic_pitch(grid):
     return -77.0 + 7.0 * (gy - 2.5) + 0.5 * (gx - 2.5)
 
 
-def calibration_file(directory, outlier=None):
+def calibration_file(directory, outlier=None, lift=0):
     points = {}
     for cell, grid in (("C3", [2.5, 2.5]), ("G3", [6.5, 2.5]),
                        ("C6", [2.5, 5.5]), ("G6", [6.5, 5.5])):
         xyz = synthetic_xyz(grid)
+        xyz[2] += lift
         if outlier == cell:
             xyz = [xyz[0] + 22.0, xyz[1], xyz[2]]
         points[cell] = {"grid": grid, "xyz": xyz, "pitch": synthetic_pitch(grid), "roll": 1496}
@@ -79,7 +80,10 @@ class CalibrationTest(unittest.TestCase):
 class RouteTranslationTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.sparse = SparseBoard(calibration_file(self.temp.name))
+        self.make_route(7)
+
+    def make_route(self, lift):
+        self.sparse = SparseBoard(calibration_file(self.temp.name, lift=lift))
         self.board = Board()
         self.template_grid = [2.5, 2.5]          # C3
         self.template_pose = self.sparse.predict(self.board, self.template_grid)
@@ -99,6 +103,12 @@ class RouteTranslationTest(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_low_original_fixture_blocked_before_preview(self):
+        self.make_route(0)
+        for cell, grid in [("C3", self.template_grid), ("E4", [4.5, 3.5])]:
+            with self.assertRaisesRegex(ValueError, "模型最低"):
+                route_template.choose_plan({"9x12/C3": self.route}, self.board, self.sparse, cell, grid)
 
     def test_route_at_its_own_cell_is_reproduced(self):
         plan = route_template.choose_plan(
