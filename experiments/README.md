@@ -84,3 +84,7 @@ with record_run(experiment, ipv_reply, settings, points, tags) as tap:
 - `tap.compare(ref, sample, board, sparse, confirmed)` 返回原定格复核结果并暂存视觉字段，收尾时可用补齐元数据的 vision。通用点动、执行与普通回放并不保证 SOP 所需的三读或单条命令，不能补造数据。网页未默认启用，人工阶段、标尺、分组和视频仍由调用方提供。上机前须在独立测试目录检查写盘和备份能力。
 
 [E5 视频阈值与同步方案](../docs/reviews/E5_视频阈值与同步方案.md)只用于离线推导未冻结候选。
+
+## C1 跨格成本
+
+按[协议](../docs/protocols/跨格成本对照.md)复制 [JSON 空台账](templates/C1_cost.json)，执行 `python -m experiments.analysis.cost <台账.json>` 重建 tables/C1_cost.csv 和同名 Markdown。按台账 id 回查，空表不代表零成本。

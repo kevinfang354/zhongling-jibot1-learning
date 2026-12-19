@@ -1,0 +1,20 @@
+{
+  "synthetic": false,
+  "plan": {
+    "id": null,
+    "cells": [],
+    "cell_count": null,
+    "budget": null,
+    "operator": null,
+    "block": null,
+    "placement": null,
+    "demo_start": null,
+    "demo_end": null,
+    "no_dedicated_gpu": null,
+    "no_torque_sensor": null,
+    "audit": null
+  },
+  "attempts": [],
+  "calibration": [],
+  "bom": []
+}
