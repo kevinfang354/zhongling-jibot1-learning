@@ -169,6 +169,66 @@ async function poll() {
   }
 }
 
+// The IP2 launcher uses a dedicated port. No serial commands on selection.
+// Only use the saved default for an idle, eligible recording. The server
+// checks firmware and validates the path again before any return motion.
+let replayChosen = false;
+let replayInitialized = false;
+function renderReplayMode() {
+  const mode = $("#replaySpeed");
+  const native = mode.value === "native";
+  const smooth = mode.value === "smooth";
+  const board = smooth || mode.value === "ip1";
+  $("#replayBtnText").textContent = state.playing ? "停止复现" : native ? "长段复现" : smooth ? "柔顺复现" : board ? "板上复现" : "电脑复现";
+  mode.disabled = state.playing;
+  mode.title = native ? "电脑定时下发较长的位置指令，运行中分轴读取，仅供空载对照。" : smooth ? "IP2 柔顺插补，缩短首尾等待，保留中间停留。需先确认路径。" : board ? "STM32 板上插补，速度上限 0.5×，最多 192 点" : "电脑分段下发，速度上限 " + mode.value + "×";
+}
+function updateReplayMode(data) {
+  const mode = $("#replaySpeed");
+  const preferSmooth = data.smooth_profile === true && data.ip_version === 2;
+  const longOption = mode.querySelector('option[value="native"]');
+  if (longOption) {
+    longOption.hidden = !data.native_profile;
+    longOption.disabled = !data.native_profile || !preferSmooth;
+  }
+  const opt = mode.querySelector('option[value="smooth"]');
+  if (opt) {
+    opt.hidden = !data.smooth_profile;
+    opt.disabled = !preferSmooth;
+  }
+  if (!data.connected && !state.playing) {
+    replayInitialized = false;
+    if (["native","smooth"].includes(mode.value)) {mode.value = "ip1"; replayChosen = false;}
+  }
+  if (!replayInitialized && !replayChosen && data.connected && !state.playing && !state.teaching &&
+      (!data.smooth_profile || data.ip_version)) {
+    replayInitialized = true;
+    const version = [...(data.log || [])].reverse().find(row =>
+      /已识别 IP|未检测到 IP|握手 AAA|已断开串口/.test(row.text));
+    if (preferSmooth && state.savedPoints <= 192 && opt) mode.value = "smooth";
+    else if ((data.ip_version || (location.port === "8766" && version?.text.includes("已识别 IP2 板上插补固件"))) &&
+        state.savedPoints <= 192) mode.value = "ip1";
+  }
+  renderReplayMode();
+  const summary = $("#replaySummary");
+  if (!summary) return;
+  const last = data.endpoint ? {text:data.endpoint} : [...(data.log || [])].reverse().find(row =>
+    /^(示教复现完成|终点偏差超限|已停止复现|已断开串口|STM32 插补 ·|连贯复现 ·)/.test(row.text));
+  if (data.endpoint?.startsWith("复现中止") && state.connected && !state.playing && !state.teaching) {
+    summary.hidden = false;
+    summary.style.color = "#ffbc75";
+    summary.textContent = data.endpoint;
+    return;
+  }
+  const errors = [...(last?.text || "").matchAll(/(00[0-5])=([+-]\d+)/g)];
+  summary.hidden = !state.connected || state.teaching || state.playing || errors.length !== 6;
+  if (summary.hidden) return;
+  const report = "上次复现终点 · 实测减目标 (P)　" +
+    errors.map(([,id,e]) => AXES[Number(id)].name + " " + e).join("　");
+  if (summary.textContent !== report) summary.textContent = report;
+  summary.style.color = (last.text.startsWith("终点偏差超限") || Math.abs(Number(errors[5][2])) >= 20) ? "#ffbc75" : "#b2c9de";
+}
+
 function applyState(data) {
   state.connected = data.connected;
   state.teaching = Boolean(data.teaching);
@@ -184,7 +244,8 @@ function applyState(data) {
   document.body.classList.toggle("online", data.connected);
   document.body.classList.toggle("teaching", state.teaching);
   document.body.classList.toggle("playing", state.playing);
-  const locked = !data.connected || state.teaching || state.playing;
+  const visionBusy = Boolean(state.visionBusy);
+  const locked = !data.connected || state.teaching || state.playing || visionBusy;
   cards.forEach((entry, index) => {
     const axis = data.axes[index];
     entry.card.classList.toggle("offline", !data.connected);
@@ -213,15 +274,19 @@ function applyState(data) {
   setStatus(data.connected, data.connected ? `${data.port} · 已连接` : "未连接");
   $("#fpsChip").innerHTML = `<b>${data.fps.toFixed(0)}</b> FPS`;
   $("#latChip").textContent = `回读 ${data.latency_ms.toFixed(0)} ms · ${(data.poll_hz || 0).toFixed(0)} Hz`;
-  $("#liveChip").innerHTML = state.playing
+  $("#liveChip").innerHTML = state.simulating ? "<i></i>仅仿真 · 不下发" : state.playing
     ? "<i></i>示教复现"
     : state.teaching
       ? "<i></i>拖动跟随"
       : data.connected ? "<i></i>仿真跟随" : "<i></i>离线预览";
+  if (state.playing && Number.isFinite(data.run_left)) {
+    $("#liveChip").textContent = data.run_left > 0
+      ? (data.native_active ? "电脑长段 · 约剩 " : "板上执行 · 约剩 ") + data.run_left.toFixed(1) + " 秒" : "等待完成与终点回读";
+  }
   $("#liveChip").style.opacity = (data.connected || state.teaching || state.playing) ? "1" : "0.55";
 
   const teachButton = $("#teachBtn");
-  teachButton.disabled = !data.connected || state.playing;
+  teachButton.disabled = !data.connected || state.playing || visionBusy;
   teachButton.classList.toggle("locked", state.teaching);
   $("#teachBtnText").textContent = state.teaching ? "锁定姿态" : "拖动示教";
 
@@ -229,23 +294,32 @@ function applyState(data) {
   replayButton.classList.toggle("on", state.playing);
   replayButton.disabled = state.playing
     ? false
-    : (!data.connected || !state.hasRecording || state.teaching);
-  $("#replayBtnText").textContent = state.playing ? "停止复现" : "复现示教";
-  $("#replaySpeed").disabled = state.playing;
-  $("#saveHomeBtn").disabled = !data.connected;
+    : (!data.connected || !state.hasRecording || state.teaching || visionBusy || !!data.low_warning);
+  updateReplayMode(data);
+  $("#saveHomeBtn").disabled = !data.connected || visionBusy;
+  $("#homeBtn").disabled = visionBusy || state.playing;
 
   let hint;
   if (state.teaching) {
     hint = `录制中 · ${state.recordCount} 点 / ${state.recordSeconds.toFixed(1)} 秒 · 完成后点「锁定姿态」`;
   } else if (state.playing) {
-    hint = "正在复现上次示教 · 点「停止复现」或 Esc 停止";
+    hint = "连贯复现中 · 按 Esc 停止 · 完成后查看日志中的六轴偏差";
   } else if (state.hasRecording) {
     hint = `上次示教 ${state.savedSeconds.toFixed(1)} 秒 / ${state.savedPoints} 点 · 可复现`;
   } else {
     hint = "卸力后手拉真机，仿真实时跟随；锁定后可复现";
   }
-  $("#teachHint").textContent = hint;
+  $("#teachHint").textContent = data.board_target ? "STM32 插补中 · 画面为计划目标，结束后回读 · Esc 停止" : hint;
 
+  if(!state.playing && !state.teaching && data.low_warning) $("#teachHint").textContent=data.low_warning;
+  const hold=$("#holdInfo");
+  hold.hidden=!data.hold_info;
+  hold.textContent=data.hold_info?.text||"";
+  hold.style.color=data.hold_info?.reason?"#ffbd78":"#64dfcc";
+  const pitch=$("#holdVerify");
+  pitch.hidden=hold.hidden;
+  pitch.textContent=hold.textContent;
+  pitch.style.color=hold.style.color;
   const closedLoopOn = Boolean(data.settings && data.settings.closed_loop);
   const closedLoopBtn = $("#closedLoopBtn");
   closedLoopBtn.classList.toggle("on", closedLoopOn);
@@ -438,11 +512,23 @@ async function onReplayClick() {
     toast("还没有示教记录：先拖动示教一次", "warn");
     return;
   }
-  const speed = Number($("#replaySpeed").value) || 1;
-  if (!confirm(`将先回到示教起点，再按 ${speed}× 复现（${state.savedSeconds.toFixed(1)} 秒 / ${state.savedPoints} 点），确认机械臂周围净空？`)) return;
+  const native = $("#replaySpeed").value === "native";
+  const smooth = $("#replaySpeed").value === "smooth";
+  const board = smooth || $("#replaySpeed").value === "ip1";
+  if ((board || native) && state.savedPoints > 192) {
+    toast("板上插补最多 192 点。请分段示教或手动选择电脑模式。", "warn");
+    return;
+  }
+  const speed = (board || native) ? .5 : Number($("#replaySpeed").value) || 1;
+  if (smooth && !confirm("将先直达示教起点，再运行 IP2 柔顺插补。首尾空等缩短至最多约 0.5 秒，运动可能比原先更早开始。保留中途停留，局部调整关节轨迹。请先空载，确认回起点和全程无障碍。执行中显示计划位置，可按 Esc 停止。")) return;
+  if (native && !confirm("仅做空载对照。电脑先将机械臂移到示教起点，再按较长的舵机指令复现，首尾等待缩短，夹爪仍会开合。此模式不使用板上心跳，电脑断联时已发动作仍可能继续。请确认夹爪空载、全程与桌面和障碍物有间隙、手已移开，能够随时切断动力。确认后开始。")) return;
+  if (!native && !smooth && !confirm(`${board ? "STM32 板上插补（需 IP1 或 IP2 固件，执行时显示计划位置）。" : "电脑分段复现（未启用板上插补）。"}将先直达示教起点，再连贯复现 ${state.savedPoints} 点。速度上限 ${speed}×，预计至少 ${(state.savedSeconds/speed).toFixed(1)} 秒，另计回位和限速。请确认回起点和复现的整条路径都已清空。`)) return;
   try {
-    await api("/api/teach/replay", { speed });
-    toast("开始复现示教", "info", 3800);
+    if (native) await api("/api/teach/native", {confirmed:true, unloaded:true});
+    else if (smooth) await api("/api/teach/smooth", {confirmed: true});
+    else if (board) await api("/api/teach/board", {confirmed: true});
+    else await api("/api/teach/replay", { speed });
+    toast(native ? "已请求电脑长段对照，观察运行日志" : smooth ? "已请求 IP2 柔顺插补，请查看运行日志" : board ? "已请求 STM32 板上插补，请查看运行日志" : "已请求电脑分段复现，请查看运行日志", "info", 3800);
     setTimeout(poll, 500);
   } catch (error) {
     toast(error.message, "error");
@@ -472,8 +558,8 @@ async function setTeaching(enabled) {
   try {
     await api("/api/teach", { enabled });
     toast(enabled
-      ? "六轴已卸力，现在可以手拉机械臂"
-      : "正在按当前位置锁定姿态", enabled ? "warn" : "info", 4200);
+      ? "已提交卸力请求。扶稳大臂，等示教状态出现后再摆臂。"
+      : "正在按当前位置锁定姿态。", enabled ? "warn" : "info", 4200);
   } catch (error) {
     toast(error.message, "error");
   }
@@ -569,6 +655,10 @@ function init() {
   $("#closedLoopBtn").addEventListener("click", toggleClosedLoop);
   $("#saveHomeBtn").addEventListener("click", saveHomePose);
   $("#replayBtn").addEventListener("click", onReplayClick);
+  $("#replaySpeed").addEventListener("change", () => {
+    replayChosen = true;
+    renderReplayMode();
+  });
   $("#teachDialog").addEventListener("close", () => {
     const dialog = $("#teachDialog");
     if (dialog.returnValue === "go") setTeaching(true);

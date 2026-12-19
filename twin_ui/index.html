@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jibot1 Digital Twin</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/endpoint.css">
 </head>
 <body>
 <div class="ambient"></div>
@@ -55,9 +56,56 @@
     </button>
   </header>
 
-  <main class="workspace">
-    <section class="stage">
+  <nav class="workspace-tabs" aria-label="工作区">
+    <button class="btn active" id="twinTab" aria-pressed="true">数字孪生</button>
+    <button class="btn" id="visionTab" aria-pressed="false">视觉抓取</button>
+    <button class="btn" id="checkTab" aria-pressed="false">实时核验 · 终点复核</button>
+    <button class="btn small ghost" id="lpToggle" aria-pressed="true">收起相机小窗</button>
+  </nav>
+
+  <main id="checkWorkspace" hidden>
+    <section class="ec-camera">
+      <div class="ec-line"><b id="ecMode">顶视相机</b><span id="ecStatus"></span></div>
+      <div class="ec-area"><canvas width="640" height="480" id="ecView"></canvas></div>
+      <div class="ec-line"><span id="ecLegend">黄框 · 物块　粉圈 · 指尖　青十字 · 夹爪中点</span>
+        <button class="btn small" id="ecCamera">打开得力相机</button>
+        <button class="btn small" id="ecLive">恢复实时</button></div>
+    </section>
+    <section class="ec-side">
+      <span class="ec-kicker">只读测量　/　不发送动作</span>
+      <section id="lpPanel">
+        <h2>指尖与物块 <small id="lpNote">等待实时画面</small></h2>
+        <p id="holdVerify" hidden></p>
+        <div class="lp-metrics"><div>物块中心<b id="lpTarget">—</b></div><div>两指中点<b id="lpTips">—</b></div><div>物块 − 中点<b id="lpDelta">—</b></div></div>
+        <p>画面向右、向下为正，单位为像素。投影重合无法证明高度合适或已经夹牢。</p>
+        <div class="ec-actions"><button id="lpSelect" class="btn small" disabled>点选两个指尖</button><button id="lpCancel" class="btn small" disabled>清除跟踪</button></div>
+        <p id="lpHelp">顶视画面自动寻找双指。显示「外形估计」时，请核对粉圈是否落在两个黑色指尖上。未匹配或偏离时，可点「点选两个指尖」手动跟踪。单目画面不能确认离桌高度。</p>
+      </section>
+      <h2>示教与复现对照</h2>
+      <p>普通拖动示教结束、上锁停稳后采集参考。回放同一条轨迹，停稳后再次采集。相机、底座、棋盘和物块保持固定。</p>
+      <button class="btn small" id="ecTarget" disabled>记住物块位置</button>
+      <p id="ecObject">可选。夹爪遮挡前记住方块，橙框仅供目视核对。</p>
+      <button class="btn" id="ecCapture">采集画面与六轴回读</button>
+      <p id="ecPrompt" role="status">等待实时画面</p>
+      <div class="ec-actions"><button class="btn" id="ecRef" disabled>保存示教参考</button>
+        <button class="btn" id="ecCompare" disabled>与参考对比</button></div>
+      <p id="ecTrack"></p>
+      <p id="ecJaw" hidden style="color:#ffc275"></p>
+      <table><thead><tr><th>轴号</th><th>示教 P</th><th>参考 P</th><th>实测 P</th><th>实测−示教</th></tr></thead><tbody id="ecRows"></tbody></table>
+      <div id="ecResult" aria-live="polite">采集后显示六轴偏差。参考仅在本次服务和相机会话中有效，不保存照片。</div>
+      <button class="btn small" id="ecExport" hidden>导出复核数据（不含照片）</button>
+      <details><summary>怎样标记指尖？</summary><p>顶视自动匹配夹爪外形，粉圈为估计位置。只作观察，不能用于自动微调。未匹配时可手动标点。</p><p>定格后点两侧指尖上同一对特征，顺序不限。也可在指尖背面各贴一个圆形亮粉点，两个点都要朝上、清楚可见，避开夹持面。自动识别后先检查黄点是否正确。点错再点可重新选。</p>
+        <p>青圈到黄点是相对示教参考的像素变化。单目无法独立测高度。微调仅作模型估算，需要本次四点标定和稳定双粉点。发生遮挡、夹爪姿态改变或两路不符时请重新核对。</p></details>
+    </section>
+  </main>
+
+  <main class="workspace" id="twinWorkspace">
+    <section class="stage" id="modelStage">
       <img id="stream" src="/stream" alt="MuJoCo 数字孪生实时画面" draggable="false">
+      <button type="button" id="lpMini" hidden title="进入实时核验" aria-label="放大实时核验画面">
+        <canvas width="640" height="480" id="lpMiniCanvas"></canvas>
+        <span id="lpMiniStatus">等待实时画面</span>
+      </button>
       <div class="stage-top">
         <span class="glass-chip" id="fpsChip"><b>—</b> FPS</span>
         <span class="glass-chip" id="latChip">回读 — ms</span>
@@ -91,7 +139,7 @@
       <div class="panel-head">
         <div>
           <h2>六轴控制</h2>
-          <p>滑块控制 / 手拉示教，回读实时驱动仿真</p>
+          <button id="labOpen" style="color:#54e8d1; margin-top:5px" class="btn ghost small">002 舵机标定 · 99 点</button>
         </div>
         <div class="panel-tools">
           <button id="closedLoopBtn" class="btn ghost small toggle" title="到位后回读实际角度，用误差补偿目标；主要改善夹爪和底座">闭环校正</button>
@@ -110,14 +158,19 @@
         </button>
         <button id="replayBtn" class="btn replay" disabled title="复现上一次拖动示教的动作">
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 6.5v11l9-5.5-9-5.5z" fill="currentColor"/></svg>
-          <span id="replayBtnText">复现示教</span>
+          <span id="replayBtnText">电脑复现</span>
         </button>
-        <select id="replaySpeed" class="speed-select" title="复现速度" aria-label="复现速度">
-          <option value="0.5">0.5×</option>
-          <option value="0.75">0.75×</option>
-          <option value="1" selected>1×</option>
-          <option value="1.5">1.5×</option>
+        <select style="width:114px" id="replaySpeed" class="speed-select" title="连贯复现的速度上限。大幅动作会自动放慢。" aria-label="复现模式与速度上限">
+          <option value="0.5" selected>电脑 0.5×</option>
+          <option value="smooth" hidden disabled>柔顺插补 0.5×</option>
+          <option value="native" hidden disabled>长段对照 0.5×</option>
+          <option value="ip1">板上插补 0.5×</option>
+          <option value="0.75">电脑 0.75×</option>
+          <option value="1">电脑 1×</option>
+          <option value="1.5">电脑 1.5×</option>
         </select>
+        <span id="replaySummary" hidden style="flex:1 0 100%;font-size:11px;line-height:1.55;font-variant-numeric:tabular-nums"></span>
+        <span id="holdInfo" role="status" style="flex:1 0 100%;font-size:12px;line-height:1.6" hidden></span>
         <span class="teach-hint" id="teachHint">卸力后手拉真机，仿真实时跟随</span>
       </div>
 
@@ -132,6 +185,147 @@
         </button>
       </div>
     </aside>
+  </main>
+
+  <main class="workspace vision-workspace" id="visionWorkspace" hidden>
+    <div id="visionModel" class="vision-model" aria-label="MuJoCo 仿真视口"></div>
+    <div class="vision-dock">
+    <div class="vision-camera-slot">
+    <section class="vision-stage" id="visionStage" aria-label="棋盘实时画面">
+      <div class="vision-stage-header">
+        <div><h2>实时 USB 相机</h2><p id="cameraStatus">相机未打开</p></div>
+        <div class="vision-stage-tools">
+          <button type="button" id="visionGrid" class="btn ghost small" aria-pressed="false" disabled>显示格线</button>
+          <button type="button" id="cameraExpand" class="btn ghost small" aria-pressed="false">放大</button>
+        </div>
+      </div>
+      <div class="vision-frame" id="cameraFrame">
+        <span id="cameraPlaceholder">打开 USB 相机后可预览并登记棋盘</span>
+        <canvas id="visionCanvas" aria-label="实时图像，手动登记时可点选四角" hidden></canvas>
+        <span id="visionTarget" class="vision-target">等待画面</span>
+      </div>
+      <div class="vision-stage-footer" id="visionGuide">左上为 A1。示教后保持棋盘与底座相对位置固定。</div>
+    </section>
+    </div>
+
+    <aside class="controls vision-controls" aria-label="视觉抓取设置">
+      <section class="vision-section">
+        <h2>相机和棋盘</h2>
+        <div class="vision-row">
+          <label>相机 <select id="visionCamera">
+            <option value="">得力自动</option><option value="0">编号 0</option>
+            <option value="1">编号 1</option><option value="2">编号 2</option><option value="3">编号 3</option>
+          </select></label>
+          <button class="btn small" id="cameraOpen">打开</button>
+          <button class="btn ghost small" id="cameraClose">关闭</button>
+        </div>
+        <div class="vision-row">
+          <label>横格 <input id="boardColumns" type="number" min="4" max="16" value="9"></label>
+          <label>纵格 <input id="boardRows" type="number" min="4" max="16" value="12"></label>
+          <button class="btn small" id="detectBoard">自动识别</button>
+          <button class="btn small" id="manualBoard">手动选四角</button>
+        </div>
+        <div class="live-check">
+          <strong id="targetDetail">等待实时画面</strong>
+          <p id="placementStatus" role="status"></p>
+          <div class="vision-row">
+            <button class="btn small" id="quickPreview" disabled>定位预览</button>
+            <button class="btn primary small" id="simOnly" disabled>仅仿真试播</button>
+            <button class="btn small" id="goTeach">去采点</button>
+          </div>
+          <p id="qualityHint"></p>
+          <button class="btn small" id="reusePlacement" hidden>确认未挪动，复用四点</button>
+        </div>
+        <p id="boardStatus">按实际方格数填写。机械臂和物块挡住时可直接点选四角。</p>
+      </section>
+
+      <section class="vision-section vision-principle">
+        <h2>怎么从示教走到抓取</h2>
+        <p class="vision-explain"><b>四点标定只定位。</b>它记录四个「夹住方块」的姿态，把画面里的格号和位置换算成夹尖坐标和俯角；它不会自己抬臂。</p>
+        <p class="vision-explain"><b>示范路线才是抓取动作。</b>手拖一次，系统记住整条进退路线。抓别的位置时，按四点标定把整条路线平移过去，不用每格都教。</p>
+        <p class="vision-explain"><b>顺序：</b>① 四点标定 → ② 教一条示范路线 → ③ 放方块、定位预览 → ④ 试悬停、目测 → ⑤ 抓取并回起点。</p>
+      </section>
+
+      <section class="vision-section">
+        <h2>当前格子</h2>
+        <div class="vision-row">
+          <label>格子 <input id="teachCell" type="text" placeholder="如 D4" maxlength="3" autocomplete="off"></label>
+          <button class="btn ghost small" id="sparseGuidePose" disabled>卸力摆臂</button>
+          <button class="btn ghost small" id="visionHome" disabled>回默认位</button>
+        </div>
+        <p class="vision-hint">点相机画面里的格子，或手动输入。卸力后扶稳机械臂，用手摆到想要的位置。</p>
+      </section>
+
+      <section class="vision-section">
+        <h2>① 四点标定（只定位）</h2>
+        <p class="vision-hint">同一块方块依次放到四个分散的格中心；每次把夹爪摆到实际夹住方块的姿态，点「记录标定点」。四点高度和俯角可以不同，系统会拟合，但每点都要夹稳。</p>
+        <div class="vision-row">
+          <button class="btn small" id="sparseRecord" disabled>记录标定点</button>
+          <button class="btn primary small" id="sparseSave" disabled>保存四点标定</button>
+          <button class="btn ghost small" id="sparseClear" disabled>备份并清空</button>
+        </div>
+        <p id="sparseStatus" role="status">已采 0/4。用同一方块，四个格尽量分散。</p>
+        <p id="sparseRecordResult" class="record-result" role="status"></p>
+        <p id="sparseRecommendation" aria-live="polite"></p>
+        <div class="calibration-points" id="sparsePoints" aria-label="四个标定点"></div>
+        <ul class="calibration-issues" id="sparseIssues" hidden></ul>
+        <p id="sparseSaveStatus" role="status">采点会自动保留为草稿。</p>
+      </section>
+
+      <section class="vision-section">
+        <h2>② 示范路线（动作模板）</h2>
+        <p class="vision-hint">选一格，把同规格方块放好；点「开始教路线」，扶稳手臂，拖到两指分居物块两侧，停稳后点「标记夹取点」，再点「锁定并保存路线」。这条路线会作为动作模板，抓取时按目标位置平移。</p>
+        <div class="vision-row">
+          <button class="btn small" id="recordCell" disabled>开始教路线</button>
+          <button class="btn small" id="markPick" disabled>标记夹取点</button>
+          <button class="btn ghost small" id="saveCell" disabled>锁定并保存路线</button>
+        </div>
+        <p id="savedCells">已教路线：无</p>
+        <div class="vision-row">
+          <label>模板 <select id="routeTemplate"><option value="">自动择优</option></select></label>
+        </div>
+      </section>
+
+      <section class="vision-section">
+        <h2>③ 目标与抓取</h2>
+        <div class="vision-row">
+          <label>目标颜色 <select id="visionColor">
+            <option>红色</option><option selected>黄色</option><option>绿色</option><option>蓝色</option>
+          </select></label>
+          <button class="btn small" id="sparsePreview" disabled>定位预览</button>
+        </div>
+        <p id="routePlanSummary" role="status"></p>
+        <div class="vision-row">
+          <button class="btn small" id="sparseHover" disabled>试悬停</button>
+          <button class="btn primary small" id="sparsePick" disabled>抓取并回起点</button>
+          <button class="btn ghost small" id="routeRelease" disabled>张开夹爪</button>
+        </div>
+        <p id="sparseNextStep" aria-live="polite"></p>
+        <p id="visionTask" role="status"></p>
+      </section>
+
+      <section class="vision-section">
+        <h2>④ AI 指令（实验）</h2>
+        <p class="vision-hint">VLM 只提出目标，不直接驱动机械臂；采用后仍需定位预览、试悬停、由你逐次确认抓取。</p>
+        <div class="vision-row">
+          <input id="vlmInstruction" type="text" maxlength="200" placeholder="例如：抓黄色方块" autocomplete="off">
+          <button class="btn small" id="vlmAsk" disabled>理解指令</button>
+        </div>
+        <p id="vlmReply" role="status"></p>
+        <div class="vision-row">
+          <button class="btn primary small" id="vlmAdopt" disabled>采用这个目标</button>
+        </div>
+      </section>
+
+      <details class="vision-section" id="diagnosePanel">
+        <summary>诊断</summary>
+        <div class="vision-row">
+          <button class="btn ghost small" id="deepseekReview">DeepSeek 标定诊断</button>
+        </div>
+        <p id="deepseekAdvice" role="status"></p>
+      </details>
+    </aside>
+    </div>
   </main>
 
   <footer class="console">
@@ -160,7 +354,7 @@
         <span>夹爪</span>
         <label>张开 P <input id="jawOpen" type="number" min="500" max="2500" step="1"></label>
         <label>闭合 P <input id="jawClosed" type="number" min="500" max="2500" step="1"></label>
-        <label>开度 ° <input id="jawMax" type="number" min="5" max="80" step="1"></label>
+        <label title="005 齿轮在仿真中的最大行程，按开闭 P 值、每度 P 值和模型限位取较小值。仅影响显示。">仿真限幅 ° <input id="jawMax" type="number" min="5" max="80" step="1"></label>
       </div>
     </div>
     <footer>
@@ -188,6 +382,37 @@
 </dialog>
 
 <div class="toasts" id="toasts"></div>
+<dialog id="labBox" aria-label="002 肘关节标定">
+  <div class="labHead"><b>002　肘关节标定</b><button class="btn ghost small" id="labClose">关闭</button></div>
+  <p>COM13　/　IP2　·　99 点空载对照　·　原始终点 1685 P</p>
+  <div id="labNote" role="status">正在核对轨迹…</div>
+  <div style="overflow:auto;max-height:200px"><table><thead><tr><th>分组</th><th>补偿 P</th><th>终差 P</th><th>疑停次数</th><th>累计 ms</th><th>最长 ms</th><th>回读</th></tr></thead>
+  <tbody id="labRows"></tbody></table></div>
+  <p id="labCompare"></p><div id="labDetail"></div>
+  <div class="labActions">
+    <button id="labA" class="btn" disabled>A 原长段</button>
+    <button id="labB" class="btn" disabled>B 减段</button>
+    <button id="labC" class="btn" disabled>C 自适应</button>
+    <button id="labR" class="btn" disabled>同档复测</button>
+    <button id="labD" class="btn" disabled>D 换段对照</button>
+  </div>
+  <p>每次只运行一组。D 只在两轮 −8 P 同档标定通过后开放，将 002 最后一次连续下降从五段改成四段，终点补偿不变。试验前请确认净空，关闭此窗，点「回默认姿态」并等校正结束。</p>
+  <div class="labHead"><span id="labStatus"></span><button id="labStop" class="btn" style="color:#ffbdc3;border-color:#a03b4f">急停　Esc</button></div>
+</dialog>
+<style>
+#labBox{background:#0d1824;color:#e6eef6;border:1px solid #32465a;border-radius:15px;width:min(630px,94vw);max-height:90vh;padding:20px;margin:auto;overflow:auto;font-size:13px;line-height:1.65}
+#labBox::backdrop{background:#02081385}#labBox p{color:#aac1d3;margin:10px 0}#labBox b{font-size:18px}
+#labBox table{width:100%;text-align:right;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#labBox th,#labBox td{padding:7px 5px;border-bottom:1px solid #263b4c}#labBox th{color:#99b1c4}#labBox td:first-child{text-align:left}
+#labNote{padding:10px;background:#102e30;color:#64ebd2;border-radius:7px;margin-bottom:10px}
+#labDetail{font-size:12px;color:#b6cfe3}.labActions,.labHead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.labActions{margin-top:16px;flex-wrap:wrap}.labActions .btn{flex:1;color:#63ecd3}.labActions button:disabled{opacity:.4}#labStatus{color:#ffcd91}
+</style>
 <script src="/app.js"></script>
+<script src="/servo_lab.js"></script>
+<script src="/jaw_shape.js"></script>
+<script src="/live_pair.js"></script>
+<script src="/vision.js"></script>
+<script src="/endpoint.js"></script>
 </body>
 </html>

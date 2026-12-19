@@ -3,6 +3,9 @@
   "closed_loop": true,
   "closed_loop_deadband": 4,
   "closed_loop_max_attempts": 2,
+  "closed_loop_skip": [
+    3
+  ],
   "home_pose": [
     1498,
     2208,
@@ -52,6 +55,8 @@
   "jaw": {
     "open": 1240,
     "closed": 1444,
-    "max_deg": 35.0
+    "max_deg": 35.0,
+    "grip": 1384,
+    "squeeze": 8
   }
 }

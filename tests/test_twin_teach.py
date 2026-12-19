@@ -122,11 +122,13 @@ class TeachTests(unittest.TestCase):
         bridge._set_teaching(False)
         self.assertFalse(state.teaching)
         lock = [frame for frame in bridge.device.frames
-                if re.fullmatch(rb"#\d{3}P\d{4}T0400!", frame)]
+                if re.fullmatch(rb"#00[1-5]P\d{4}T0400!", frame)]
         locked = {int(frame[1:4]): int(frame[5:9]) for frame in lock}
-        self.assertEqual(len(lock), 6)
+        self.assertEqual(len(lock), 5)
         self.assertEqual(locked[1], 2000)
         self.assertEqual(locked[2], 2400)
+        self.assertTrue(any(re.fullmatch(rb"#000P\d{4}T\d{4}!", frame)
+                            for frame in bridge.device.frames))
 
     def test_move_is_ignored_while_teaching(self):
         bridge, state = make_bridge({axis: 1500 for axis in range(6)})
@@ -158,9 +160,11 @@ class TeachTests(unittest.TestCase):
         frames = bridge.device.frames
         dst = frames.index(b"$DST!")
         lock = [frame for frame in frames[:dst]
-                if re.fullmatch(rb"#\d{3}P\d{4}T0400!", frame)]
-        self.assertEqual(len(lock), 6)
+                if re.fullmatch(rb"#00[1-5]P\d{4}T0400!", frame)]
+        self.assertEqual(len(lock), 5)
         self.assertIn(b"#003P0900T0400!", lock)
+        self.assertTrue(any(re.fullmatch(rb"#000P\d{4}T\d{4}!", frame)
+                            for frame in frames[:dst]))
 
 
 class BaseMotionTests(unittest.TestCase):
@@ -230,9 +234,11 @@ class HomePoseTests(unittest.TestCase):
 
         bridge._home()
         stopped = [frame for frame in bridge.device.frames if b"T2500!" in frame]
-        self.assertEqual(len(stopped), 6)
+        self.assertEqual(len(stopped), 5)
         self.assertIn(b"#001P2212T2500!", stopped)
         self.assertIn(b"#005P1511T2500!", stopped)
+        self.assertTrue(any(re.fullmatch(rb"#000P\d{4}T\d{4}!", frame)
+                            for frame in bridge.device.frames))
 
 
 class RecordingTests(unittest.TestCase):
