@@ -602,11 +602,13 @@ def _chunk_bounds(tt: np.ndarray, Q: np.ndarray, moving: list[int], params: Smoo
     lo = params.chunk_min_ms / 1000.0
     hi = params.chunk_max_ms / 1000.0
     n = len(tt)
-    v = np.gradient(Q, dt, axis=0)
+    # 仅一次选取运动轴，避免对每条候选弦重复复制整块再切列。
+    v = np.gradient(Q, dt, axis=0)[:, moving]
+    Q = np.ascontiguousarray(Q[:, moving])
     i0 = 0
     cuts = [0.0]
     while i0 < n - 1:
-        v0 = v[i0, moving]
+        v0 = v[i0]
         best = min(i0 + 1, n - 1)
         j = i0 + 1
         while j < n:
@@ -614,11 +616,11 @@ def _chunk_bounds(tt: np.ndarray, Q: np.ndarray, moving: list[int], params: Smoo
             if span > hi + 1e-9:
                 break
             if j > i0 + 1:
-                if span >= lo - 1e-9 and float(np.max(np.abs(v[j, moving] - v0))) > params.dv_max + 1e-9:
+                if span >= lo - 1e-9 and float(np.abs(v[j] - v0).max()) > params.dv_max + 1e-9:
                     break
                 frac = ((tt[i0:j + 1] - tt[i0]) / span)[:, None]
                 line = Q[i0][None, :] + (Q[j] - Q[i0])[None, :] * frac
-                dev = float(np.max(np.abs((Q[i0:j + 1] - line)[:, moving])))
+                dev = float(np.abs(Q[i0:j + 1] - line).max())
                 if dev > dev_max + 1e-9:
                     break
             best = j

@@ -152,3 +152,15 @@ python tools/audit_bias_route.py --table logs/r11/combined_bias_table_all.json -
 ```
 
 省略录制时只读仓库示教文件。可重复传入不含重复轴的 `--table`，默认只审计，`--plan` 加做离线规划，可用 `--tier`、`--bias-gate-p` 比较。逐 P 调用反解，列出正反向可解的连续区间，保留内部缺口。余量按原始点、清理路点与 S 曲线并集对表范围计算。建议在并集范围内保留最长连续双向可解整数区间，等长取低端，空交集无收边方案。实际规划仅对未门控的运动块按方向反解，以计划报告为准。越界轴可能回退名义指令，安全检查拒绝计划时返回非零。工具不写回录制，收边后仍须另核净空和限位。
+
+## 规划时间与内存
+
+```powershell
+python tools/bench_plan.py --repeat 7 --memory --out logs/r13/bench
+python tools/bench_plan.py --synthetic 301 --repeat 3 --json
+python tools/bench_plan.py --recording logs/e3_route_full_coverage.json --table logs/r11/combined_bias_table_all.json --repeat 5
+```
+
+仅测内置三档的 `plan` 调用。每档先预热，逐次核对完整计划 SHA256。独立加跑一次测 tracemalloc 峰值，不代表进程总内存。给表时另测前馈，拒绝原因保留并返回非零，不降低安全门。输出目录须为 logs/ 或临时目录下的新目录。
+
+本机 Windows 11、AMD64、Python 3.14.2、NumPy 2.5.3，91 点原件，关闭前馈。cProfile 初测三档共 0.502 s，其中分块搜索 0.420 s。将运动轴切列移到候选循环外，保留相同运算顺序、阈值和检查。交替各测 8 次，standard、degraded、fragile 的中位耗时分别约 85→58、143→100、202→140 ms。另一次优化后各测 7 次约 48、59、83 ms，跟踪峰值约 0.96、1.10、1.43 MB。系统负载会影响结果，只作量级参考。两条实录 × 三档 × 关闭、全反解、12 P 门控共 18 种配置，以及 40 条固定种子合成路线，优化前后紧凑 JSON 或拒绝原因一致。145 点路线带表时降档与脆弱档仍被拒绝。
