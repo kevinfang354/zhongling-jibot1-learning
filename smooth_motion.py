@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
+import axis_bias
 import hold_guard
 from jibot.config import RATE, ACCEL, HOLD, MAX_FILTER
 
@@ -73,8 +74,11 @@ class SmoothParams:
     fix_by_axis: dict = field(default_factory=dict)
     robust_p: float = 0.0
     fit_p: float = 0.0
+    bias_table: dict | None = None
 
     def __post_init__(self):
+        if self.bias_table is not None:
+            axis_bias.validate(self.bias_table)
         for key in ("robust_p", "fit_p"):
             value = getattr(self, key)
             if type(value) not in (int, float) or not 0 <= value < math.inf:
@@ -130,9 +134,12 @@ def load_params(path: Path | str | None = None, tier: str | None = None) -> Smoo
     saved: dict = {}
     path = Path(path) if path else None
     if path is not None and path.is_file():
-        saved = json.loads(path.read_text(encoding="utf-8"))
+        raw = path.read_text(encoding="utf-8")
+        saved = json.loads(raw)
         if not isinstance(saved, dict):
             raise ValueError("平滑参数文件须为 JSON 对象")
+        if "bias_table" in saved:
+            saved = json.loads(raw, object_pairs_hook=axis_bias.unique)
     overrides = saved.get("fix_by_axis", {})
     if not isinstance(overrides, dict) or overrides.keys() - {f"{a:03d}" for a in FIX_AXES}:
         raise ValueError("终点补发仅支持 000、001、002、004")
@@ -142,6 +149,10 @@ def load_params(path: Path | str | None = None, tier: str | None = None) -> Smoo
     name = tier or saved.get("tier") or "standard"
     base = params_for(name)
     fields = {k: saved[k] for k in ("robust_p", "fit_p") if k in saved}
+    if "bias_table" in saved:
+        table = saved["bias_table"]
+        fields["bias_table"] = (axis_bias.load(path.parent/table) if isinstance(table, str)
+                                else axis_bias.validate(table))
     for key in ("v", "a", "j", "deadband"):
         if key in saved:
             values = _as_list(saved[key])
@@ -177,6 +188,7 @@ def load_params(path: Path | str | None = None, tier: str | None = None) -> Smoo
 
 def params_dict(params: SmoothParams) -> dict:
     return {
+        **({"bias_table": params.bias_table} if params.bias_table is not None else {}),
         "tier": params.tier, "v": [round(float(x), 2) for x in params.v],
         "a": [round(float(x), 2) for x in params.a],
         "j": [round(float(x), 2) for x in params.j],
@@ -631,7 +643,7 @@ def _add(events: dict[int, list], due: int, frames: list[tuple[int, int, int]]) 
     events.setdefault(int(due), []).extend(frames)
 
 
-def _plan_stroke(knots, params):
+def _plan_stroke(knots, params, audit=None):
     """按段内相对时间生成指令块和采样点，底座保护与正式规划共用。"""
     blocks = []
     sample_points = []
@@ -643,6 +655,9 @@ def _plan_stroke(knots, params):
     lead = BASE_LEAD_MS if base_moves else 0
     sent = np.rint(Q[0]).astype(int)
     dt_ms = float(tt[1] - tt[0]) * 1000.0
+    if audit is not None:
+        audit["low"] = np.minimum(audit["low"], Q.min(axis=0))
+        audit["high"] = np.maximum(audit["high"], Q.max(axis=0))
 
     def target_at(ms: int) -> dict[int, int]:
         idx = min(len(tt) - 1, max(0, int(round(ms / dt_ms))))
@@ -666,6 +681,12 @@ def _plan_stroke(knots, params):
                     pass
                 else:
                     continue
+            if audit is not None:
+                # 末块和底座可能合并多个切块，须复核实际块。块内线性叠加端点偏移不改变弦偏差。
+                i, j = (min(len(tt)-1, round(ms/dt_ms)) for ms in (start_ms, end_ms))
+                line = np.linspace(Q[i, axis], Q[j, axis], j-i+1)
+                dev = np.max(np.abs(Q[i:j+1, axis]-line))
+                audit["chord"][axis] = max(audit["chord"][axis], dev)
             frames.append((int(axis), int(value), int(duration)))
             sent[axis] = value
         if frames:
@@ -704,6 +725,58 @@ def _base_schedule(knots, params, protect_end):
     return commands, samples[-1][0] if protect_end else None
 
 
+def _bias_events(start, events, params, audit):
+    """先审核整轴，再一次替换全部指令。保持名义采样点、分帧和时序。"""
+    table = axis_bias.validate(params.bias_table)
+    status, commands = {}, {}
+    for axis in range(AXES):
+        key = f"{axis:03}"
+        curve = table["axes"].get(key)
+        lane = [(due, p, ms) for due, frames in events for a, p, ms in frames if a == axis]
+        if not lane or axis == 5 or curve is None:
+            status[key] = "静止" if not lane else "夹爪保护" if axis == 5 else "无表"
+            continue
+        low, high = curve["range"]
+        if audit["low"][axis] < low or audit["high"][axis] > high:
+            status[key] = "轨迹超出覆盖"
+            continue
+        previous = int(start[axis])
+        candidate = []
+        for due, p, ms in lane:
+            direction = (p > previous) - (p < previous)
+            q = axis_bias.command(table, axis, p, direction) if direction else p
+            if q is None:
+                break
+            candidate.append((due, q, ms, direction))
+            previous = p
+        if len(candidate) != len(lane):
+            status[key] = "无覆盖内整数解"
+            continue
+        if audit["chord"][axis] > 3.0 + 1e-9:
+            raise ValueError(f"{key} 前馈实际块弦偏差超过 3 P")
+        # 按相邻块中心的时间差核验平均加速度。起停及有空隙时分别与零速比较。
+        vmax, amax = min(params.v[axis], RATE[axis]), min(params.a[axis], ACCEL[axis])
+        last_q, last_v, last_dt, end = int(start[axis]), 0., 0., 0
+        for due, q, ms, direction in candidate:
+            dt = ms/1000
+            v = (q-last_q)/dt
+            if due > end:
+                if abs(last_v)*2 > amax*last_dt:
+                    raise ValueError(f"{key} 前馈停车加速度超限")
+                last_v = last_dt = 0.
+            if ((direction and v*direction <= 0) or abs(v) > vmax or 2*abs(v-last_v) > amax*(dt+last_dt)
+                    or (axis == 0 and ms < BASE_MIN_MS)):
+                raise ValueError(f"{key} 前馈指令停段、反向或速度、加速度、时长超限")
+            commands[due, axis] = q
+            last_q, last_v, last_dt, end = q, v, dt, due+ms
+        if abs(last_v)*2 > amax*last_dt:
+            raise ValueError(f"{key} 前馈终点加速度超限")
+        status[key] = "已覆盖"
+    result = [(due, tuple((a, commands.get((due, a), p), ms) for a, p, ms in frames))
+              for due, frames in events]
+    return result, dict(enabled=True, axes=status)
+
+
 def plan(points, params: SmoothParams | None = None, *, tier: str | None = None,
          params_path: Path | str | None = None):
     """返回 (points, events, info)。events 为 [(due_ms, [(axis, pulse, duration_ms), ...])]。"""
@@ -716,13 +789,18 @@ def plan(points, params: SmoothParams | None = None, *, tier: str | None = None,
     counts = [0] * AXES
     chunks = 0
     speed_list: list[dict] = []
+    audit = None
+    if params.bias_table is not None:
+        raw = np.asarray([row[1] for row in points], float)
+        audit = dict(low=np.minimum(poses.min(axis=0), raw.min(axis=0)),
+                     high=np.maximum(poses.max(axis=0), raw.max(axis=0)), chord=np.zeros(AXES))
     t_prev_end = 0
     prev_knot = 0
     for index, (a, b) in enumerate(strokes):
         hold = min(int(round(float(t[a]))), params.edge_hold_ms) if index == 0 else int(round(float(t[a] - t[prev_knot])))
         t_start = hold if index == 0 else t_prev_end + hold
         knots = (poses[processing[index]["keep"]] if processing else poses[a:b+1]).astype(float)
-        blocks, samples, info = _plan_stroke(knots, params)
+        blocks, samples, info = _plan_stroke(knots, params, audit)
         speed_list.append(info)
         chunks += len(blocks)
         for due, frames in blocks:
@@ -736,6 +814,9 @@ def plan(points, params: SmoothParams | None = None, *, tier: str | None = None,
     if not ordered:
         raise ValueError("没有可复现的运动")
     check_events([int(x) for x in poses[0]], ordered, params)
+    if audit is not None:
+        ordered, bias_info = _bias_events(poses[0], ordered, params, audit)
+        check_events([int(x) for x in poses[0]], ordered, params)
     duration = max(int(ordered[-1][0] + max(f[2] for f in ordered[-1][1])), int(sample_points[-1][0]))
     sample_points[-1][0] = duration
     info_out = dict(
@@ -748,6 +829,9 @@ def plan(points, params: SmoothParams | None = None, *, tier: str | None = None,
     )
     if processing:
         info_out["processing"] = processing
+    if audit is not None:
+        info_out["params"].pop("bias_table")
+        info_out["bias_compensation"] = bias_info
     return sample_points, ordered, info_out
 
 
