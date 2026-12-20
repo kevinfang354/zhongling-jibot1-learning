@@ -75,11 +75,12 @@ class SmoothParams:
     robust_p: float = 0.0
     fit_p: float = 0.0
     bias_table: dict | None = None
+    bias_gate_p: float = 12.0
 
     def __post_init__(self):
         if self.bias_table is not None:
             axis_bias.validate(self.bias_table)
-        for key in ("robust_p", "fit_p"):
+        for key in ("robust_p", "fit_p", "bias_gate_p"):
             value = getattr(self, key)
             if type(value) not in (int, float) or not 0 <= value < math.inf:
                 raise ValueError(f"平滑参数 {key} 须为有限非负数")
@@ -153,6 +154,11 @@ def load_params(path: Path | str | None = None, tier: str | None = None) -> Smoo
         table = saved["bias_table"]
         fields["bias_table"] = (axis_bias.load(path.parent/table) if isinstance(table, str)
                                 else axis_bias.validate(table))
+    if "bias_gate_p" in saved:
+        value = saved["bias_gate_p"]
+        if type(value) not in (int, float) or not 0 <= value < math.inf:
+            raise ValueError("平滑参数 bias_gate_p 须为有限非负数")
+        fields["bias_gate_p"] = float(value)
     for key in ("v", "a", "j", "deadband"):
         if key in saved:
             values = _as_list(saved[key])
@@ -188,7 +194,8 @@ def load_params(path: Path | str | None = None, tier: str | None = None) -> Smoo
 
 def params_dict(params: SmoothParams) -> dict:
     return {
-        **({"bias_table": params.bias_table} if params.bias_table is not None else {}),
+        **({"bias_table": params.bias_table, "bias_gate_p": params.bias_gate_p}
+           if params.bias_table is not None else {}),
         "tier": params.tier, "v": [round(float(x), 2) for x in params.v],
         "a": [round(float(x), 2) for x in params.a],
         "j": [round(float(x), 2) for x in params.j],
@@ -728,7 +735,7 @@ def _base_schedule(knots, params, protect_end):
 def _bias_events(start, events, params, audit):
     """先审核整轴，再一次替换全部指令。保持名义采样点、分帧和时序。"""
     table = axis_bias.validate(params.bias_table)
-    status, commands = {}, {}
+    status, commands, gated = {}, {}, {}
     for axis in range(AXES):
         key = f"{axis:03}"
         curve = table["axes"].get(key)
@@ -741,14 +748,32 @@ def _bias_events(start, events, params, audit):
             status[key] = "轨迹超出覆盖"
             continue
         previous = int(start[axis])
-        candidate = []
-        for due, p, ms in lane:
-            direction = (p > previous) - (p < previous)
-            q = axis_bias.command(table, axis, p, direction) if direction else p
-            if q is None:
-                break
-            candidate.append((due, q, ms, direction))
+        directions = []
+        for _, p, _ in lane:
+            directions.append((p > previous) - (p < previous))
             previous = p
+        previous = int(start[axis])
+        last = int(start[axis])
+        candidate, gated_count = [], 0
+        for i, (due, p, ms) in enumerate(lane):
+            direction = directions[i]
+            run_end = i == len(lane) - 1 or directions[i + 1] != direction
+            # 同向末块的小步进不反解：避免微调指令小于粘滞死区造成过补偿或停顿。
+            gate = bool(direction) and run_end and abs(p - previous) <= params.bias_gate_p
+            if direction and not gate:
+                q = axis_bias.command(table, axis, p, direction)
+                if q is None:
+                    break
+            elif gate:
+                q = p
+                if (q - last) * direction < 0:
+                    q = last
+                gated_count += 1
+            else:
+                q = p
+            candidate.append((due, q, ms, direction, gate))
+            previous = p
+            last = q
         if len(candidate) != len(lane):
             status[key] = "无覆盖内整数解"
             continue
@@ -757,14 +782,16 @@ def _bias_events(start, events, params, audit):
         # 按相邻块中心的时间差核验平均加速度。起停及有空隙时分别与零速比较。
         vmax, amax = min(params.v[axis], RATE[axis]), min(params.a[axis], ACCEL[axis])
         last_q, last_v, last_dt, end = int(start[axis]), 0., 0., 0
-        for due, q, ms, direction in candidate:
+        for due, q, ms, direction, gate in candidate:
             dt = ms/1000
             v = (q-last_q)/dt
             if due > end:
                 if abs(last_v)*2 > amax*last_dt:
                     raise ValueError(f"{key} 前馈停车加速度超限")
                 last_v = last_dt = 0.
-            if ((direction and v*direction <= 0) or abs(v) > vmax or 2*abs(v-last_v) > amax*(dt+last_dt)
+            hold_ok = gate and q == last_q
+            if ((direction and (v*direction < 0 or (v*direction == 0 and not hold_ok)))
+                    or abs(v) > vmax or 2*abs(v-last_v) > amax*(dt+last_dt)
                     or (axis == 0 and ms < BASE_MIN_MS)):
                 raise ValueError(f"{key} 前馈指令停段、反向或速度、加速度、时长超限")
             commands[due, axis] = q
@@ -772,9 +799,10 @@ def _bias_events(start, events, params, audit):
         if abs(last_v)*2 > amax*last_dt:
             raise ValueError(f"{key} 前馈终点加速度超限")
         status[key] = "已覆盖"
+        gated[key] = gated_count
     result = [(due, tuple((a, commands.get((due, a), p), ms) for a, p, ms in frames))
               for due, frames in events]
-    return result, dict(enabled=True, axes=status)
+    return result, dict(enabled=True, axes=status, gated=gated)
 
 
 def plan(points, params: SmoothParams | None = None, *, tier: str | None = None,
