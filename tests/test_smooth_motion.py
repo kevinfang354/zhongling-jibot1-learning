@@ -262,6 +262,28 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(sm.params_for("standard").fix_rounds, 2)
         self.assertGreaterEqual(sm.params_for("degraded").fix_rounds, sm.params_for("standard").fix_rounds)
 
+    def test_fix_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "params.json"
+            overrides = {"001": {"fix_overdrive": 1.5, "fix_rounds": 3,
+                                 "fix_tol_p": 6, "fix_max_p": 20}}
+            path.write_text(json.dumps(dict(fix_by_axis=overrides)))
+            cfg = sm.params_dict(sm.load_params(path))
+            path.write_text(json.dumps(cfg))
+            self.assertEqual(sm.params_dict(sm.load_params(path)), cfg)
+            target = [1500]*6
+            measured = [1500, 1484, 1520, 1400, 1500, 1400]
+            self.assertEqual(sm.endpoint_fix(measured, target, cfg, round_index=2), [(1, 1524, 192)])
+            self.assertIsNone(sm.endpoint_fix(measured, target, cfg, round_index=3))
+            measured[1] = 1479
+            self.assertIsNone(sm.endpoint_fix(measured, target, cfg))
+            for bad in [{"003": {}}, {"005": {}}, {"001": {"fix_rounds": 0.5}},
+                        {"001": {"fix_max_p": float("nan")}}, {"001": {"typo": 1}},
+                        {"001": {"fix_overdrive": -1}}, {"001": None}]:
+                path.write_text(json.dumps(dict(fix_by_axis=bad)))
+                with self.assertRaises(ValueError):
+                    sm.load_params(path)
+
     def test_playback_stream_profile(self):
         raw = example()
         points, events, info = playback.plan(raw, "stream", tier="degraded")
@@ -318,6 +340,33 @@ class ServerTests(unittest.TestCase):
                                 for f in b.device.written))
             # 执行中下发的 move 没有到达串口。
             self.assertFalse(any(f == b"#001P1600T0300!" for f in b.device.frames))
+
+    def test_base_outlier_only_repeats_base(self):
+        b, s = self.fake()
+        original = b._read_base
+
+        def read():
+            value = original()
+            if b.playback["phase"] == "finish" and len(b.playback["checks"]) == 1:
+                return value - 125
+            return value
+
+        with patch("twin_server.time.monotonic", return_value=0.0) as now, patch(
+                "twin_server.time.sleep"), patch.object(b, "_read_base", read):
+            b._start_playback(stream=True, tier="standard")
+            for ms in range(0, 20000, 4):
+                now.return_value = ms / 1000
+                b._poll_cycle()
+                if not s.playing:
+                    break
+        self.assertIn("示教复现完成", s.last_endpoint)
+        self.assertIn("000=+0", s.last_endpoint)
+        messages = [row["text"] for row in s.log]
+        self.assertFalse(any("终点闭环补发" in m for m in messages))
+        self.assertEqual([m for m in messages if "追加回读" in m],
+                         ["终点追加回读 000 共 3 次，最终极差 125 P，中位 1500 P"])
+        axes = [r[2] for r in s.native_trace if r[1] == "endpoint"]
+        self.assertEqual(axes, list(range(6))*3 + [0]*3)
 
     def test_endpoint_fix_rounds_on_stuck_axis(self):
         b, s = self.fake()

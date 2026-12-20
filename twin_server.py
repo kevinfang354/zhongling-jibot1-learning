@@ -1558,7 +1558,7 @@ class Bridge(threading.Thread):
                 native_replay.check_events(points[0][1], events)
             if stream:
                 start0 = [int(x) for x in self.last_recording[0][1]]
-                smooth_motion.check_events(start0, events, smooth_motion.load_params(tier=tier))
+                smooth_motion.check_events(start0, events, smooth_motion.load_params(smooth_motion.PARAMS_FILE, tier=tier))
             issue = hold_guard.warning(p for _,p in points)
             if issue:
                 raise ValueError(issue)
@@ -1742,6 +1742,12 @@ class Bridge(threading.Thread):
         if pb["misses"]>=3 or pb["axis_miss"][axis]>=3:
             self._cancel_playback("平滑连续回读连续失败" if pb.get("stream") else "长段对照回读连续失败")
 
+    def _trace_endpoint(self, pb, axis, value):
+        if pb.get("stream"):
+            stamp = round((time.monotonic() - pb["epoch"]) * 1000)
+            with self.state.lock:
+                self.state.native_trace.append([stamp, "endpoint", axis, value, None])
+
     def _service_playback(self) -> None:
         pb = self.playback
         if pb is None or self.device is None:
@@ -1773,6 +1779,17 @@ class Bridge(threading.Thread):
         if phase != "move":
             # Yield to the command queue between reads, including before motion.
             measured = pb["measured"]
+            if pb.get("extra_axes"):
+                axis = pb["extra_axes"].pop(0)
+                value = self._read_axis(axis) if axis else self._read_base()
+                if value is None or not 500 <= value <= 2500:
+                    self._cancel_playback(f"{axis:03d} 缺少有效位置回读")
+                    return
+                pb["series"][axis].append(value)
+                self._trace_endpoint(pb, axis, value)
+                if pb["extra_axes"]:
+                    pb["t0"] = time.monotonic() + .09
+                return
             if len(measured) < 6:
                 axis = len(measured)
                 value = self._read_axis(axis) if axis else self._read_base()
@@ -1780,6 +1797,8 @@ class Bridge(threading.Thread):
                     self._cancel_playback(f"{axis:03d} 缺少有效位置回读")
                     return
                 measured.append(value)
+                if phase == "finish":
+                    self._trace_endpoint(pb, axis, value)
                 return
             start = points[0][1]
             if phase == "preflight":
@@ -1800,15 +1819,28 @@ class Bridge(threading.Thread):
                 return
             if phase == "finish" and (pb["firmware"] or pb.get("native") or pb.get("stream")):
                 # At most one read per poll. Allow stop/disconnect between samples.
-                pb["checks"].append(measured.copy())
-                if len(pb["checks"]) < 3:
-                    pb.update(measured=[], t0=time.monotonic()+.09)
-                    return
-                series = list(zip(*pb["checks"]))
-                measured = [sorted(row)[1] for row in series]
+                if "series" not in pb:
+                    pb["checks"].append(measured.copy())
+                    if len(pb["checks"]) < 3:
+                        pb.update(measured=[], t0=time.monotonic()+.09)
+                        return
+                    series = [list(row) for row in zip(*pb["checks"])]
+                    extra = [i for i, row in enumerate(series)
+                             if max(row)-min(row) > (25 if i == 0 else 8)]
+                    if extra and pb.get("stream"):
+                        pb.update(series=series, extra_axes=extra * 3, t0=time.monotonic()+.09)
+                        return
+                else:
+                    series = pb.pop("series")
+                measured = [round(float(np.median(row))) for row in series]
                 span = [max(row)-min(row) for row in series]
-                self.state.add_log("终点三轮回读极差 P · "+" ".join(f"{i:03d}={d}" for i,d in enumerate(span)),
-                                   "warn" if max(span)>4 else "info")
+                for axis, row in enumerate(series):
+                    if len(row) > 3:
+                        self.state.add_log(f"终点追加回读 {axis:03d} 共 {len(row)-3} 次，"
+                                           f"最终极差 {span[axis]} P，中位 {measured[axis]} P", "warn")
+                if not pb.get("stream"):
+                    self.state.add_log("终点三轮回读极差 P · "+" ".join(f"{i:03d}={d}" for i,d in enumerate(span)),
+                                       "warn" if max(span)>4 else "info")
             target = start if phase == "start" else points[-1][1]
             if phase == "finish" and pb.get("nominal_end"):
                 target = pb["nominal_end"]
@@ -1817,42 +1849,41 @@ class Bridge(threading.Thread):
             bad = any(abs(err) > axis_tolerance(i) for i, err in enumerate(errors))
             if phase == "finish" and pb.get("stream") and bad:
                 cfg = (pb.get("info") or {}).get("params") or {}
-                if pb.get("fix_done", 0) < int(cfg.get("fix_rounds", 0)):
-                    fix = smooth_motion.endpoint_fix(measured, target, cfg)
-                    if fix:
-                        try:
-                            issue = hold_guard.warning([measured, target])
-                            if issue:
-                                raise ValueError(issue)
-                        except ValueError as error:
-                            self._cancel_playback(str(error))
-                            return
-                        wait_ms = 0
-                        stamp = round((time.monotonic() - pb.get("epoch", time.monotonic())) * 1000)
-                        for axis, pulse, duration in fix:
-                            if axis == 0:
-                                duration = max(smooth_motion.BASE_MIN_MS, duration)
-                            if not self._safe_target({axis: pulse}):
-                                self._cancel_playback("终点补发目标超出关节范围")
-                                return
-                            self.device.reset_input_buffer()
-                            self._write(protocol.position(axis, pulse, duration).encode("ascii"))
-                            if axis == 0:
-                                self._start_base_motion(pulse, duration)
-                            with self.state.lock:
-                                self.state.native_trace.append([stamp, "target", axis, pulse, duration])
-                            time.sleep(0.03)
-                            wait_ms = max(wait_ms, duration)
-                        pb["fix_done"] = pb.get("fix_done", 0) + 1
-                        now = time.monotonic()
-                        pb.update(phase="finish", measured=[], checks=[],
-                                  t0=now + wait_ms / 1000.0 + .45,
-                                  read_after=now + wait_ms / 1000.0 + .12,
-                                  poll_axis=1, misses=0)
-                        self.state.add_log("终点闭环补发 %d 次（误差 %s）· %s · %.1f 秒后复核" % (
-                            pb["fix_done"], report, " ".join(f"{a:03d}→{p}/{d}ms" for a, p, d in fix),
-                            wait_ms / 1000.0))
+                fix = smooth_motion.endpoint_fix(measured, target, cfg, round_index=pb.get("fix_done", 0))
+                if fix:
+                    try:
+                        issue = hold_guard.warning([measured, target])
+                        if issue:
+                            raise ValueError(issue)
+                    except ValueError as error:
+                        self._cancel_playback(str(error))
                         return
+                    wait_ms = 0
+                    stamp = round((time.monotonic() - pb.get("epoch", time.monotonic())) * 1000)
+                    for axis, pulse, duration in fix:
+                        if axis == 0:
+                            duration = max(smooth_motion.BASE_MIN_MS, duration)
+                        if not self._safe_target({axis: pulse}):
+                            self._cancel_playback("终点补发目标超出关节范围")
+                            return
+                        self.device.reset_input_buffer()
+                        self._write(protocol.position(axis, pulse, duration).encode("ascii"))
+                        if axis == 0:
+                            self._start_base_motion(pulse, duration)
+                        with self.state.lock:
+                            self.state.native_trace.append([stamp, "target", axis, pulse, duration])
+                        time.sleep(0.03)
+                        wait_ms = max(wait_ms, duration)
+                    pb["fix_done"] = pb.get("fix_done", 0) + 1
+                    now = time.monotonic()
+                    pb.update(phase="finish", measured=[], checks=[],
+                              t0=now + wait_ms / 1000.0 + .45,
+                              read_after=now + wait_ms / 1000.0 + .12,
+                              poll_axis=1, misses=0)
+                    self.state.add_log("终点闭环补发 %d 次（误差 %s）· %s · %.1f 秒后复核" % (
+                        pb["fix_done"], report, " ".join(f"{a:03d}→{p}/{d}ms" for a, p, d in fix),
+                        wait_ms / 1000.0))
+                    return
             if phase == "start":
                 if bad or (pb.get("trial") and abs(errors[2])>8):
                     self._cancel_playback("起点偏差过大，实测减目标 P · " + report)

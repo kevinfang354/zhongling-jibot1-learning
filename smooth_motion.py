@@ -7,7 +7,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import json
 import math
 from pathlib import Path
@@ -70,6 +70,7 @@ class SmoothParams:
     fix_overdrive: float = 1.0    # 补发超调系数：目标 = target + error×系数，克服低速走不到位
     fix_max_p: float = 45.0       # 单轴误差超过此值不自动补发，只报告超限
     fix_rounds: int = 2           # 最多补发并复核几轮
+    fix_by_axis: dict = field(default_factory=dict)
 
 
 def params_for(tier: str = "standard") -> SmoothParams:
@@ -98,6 +99,19 @@ def _as_list(value) -> list[float]:
     return [float(x) for x in value]
 
 
+FIX_AXES = (0, 1, 2, 4)
+FIX_KEYS = ("fix_tol_p", "fix_overdrive", "fix_max_p", "fix_rounds")
+
+
+def _validate_fix(values):
+    if not isinstance(values, dict) or values.keys() - set(FIX_KEYS):
+        raise ValueError("终点补发字段无效")
+    for key, value in values.items():
+        if (type(value) not in (int, float) or not math.isfinite(value) or value < 0
+                or (key == "fix_rounds" and type(value) is not int)):
+            raise ValueError(f"补发参数 {key} 须为有限非负数，轮数须为整数")
+
+
 def load_params(path: Path | str | None = None, tier: str | None = None) -> SmoothParams:
     """读取 smooth_params.json（可缺省），缺省字段继承所选档位。"""
     saved: dict = {}
@@ -106,6 +120,12 @@ def load_params(path: Path | str | None = None, tier: str | None = None) -> Smoo
         saved = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(saved, dict):
             raise ValueError("平滑参数文件须为 JSON 对象")
+    overrides = saved.get("fix_by_axis", {})
+    if not isinstance(overrides, dict) or overrides.keys() - {f"{a:03d}" for a in FIX_AXES}:
+        raise ValueError("终点补发仅支持 000、001、002、004")
+    _validate_fix({k: saved[k] for k in FIX_KEYS if k in saved})
+    for values in overrides.values():
+        _validate_fix(values)
     name = tier or saved.get("tier") or "standard"
     base = params_for(name)
     fields = {}
@@ -126,7 +146,7 @@ def load_params(path: Path | str | None = None, tier: str | None = None) -> Smoo
         fields["path_smooth_p"] = float(saved["path_smooth_p"])
     if "tier" in saved and tier is None:
         fields["tier"] = str(saved["tier"])
-    params = replace(base, **fields)
+    params = replace(base, fix_by_axis=overrides, **fields)
     if any(params.v <= 0) or any(params.a <= 0) or any(params.j <= 0):
         raise ValueError("速度、加速度、加加速度上限须为正")
     if params.chunk_min_ms < 20 or params.chunk_max_ms < params.chunk_min_ms:
@@ -149,6 +169,7 @@ def params_dict(params: SmoothParams) -> dict:
         "path_smooth_p": params.path_smooth_p,
         "edge_hold_ms": params.edge_hold_ms,
         "fix_tol_p": params.fix_tol_p, "fix_overdrive": params.fix_overdrive,
+        "fix_by_axis": params.fix_by_axis,
         "fix_max_p": params.fix_max_p, "fix_rounds": params.fix_rounds,
     }
 
@@ -601,7 +622,7 @@ def check_events(start, events, params: SmoothParams | None = None) -> None:
     hold_guard.require(samples)
 
 
-def endpoint_fix(measured, target, cfg) -> list[tuple[int, int, int]] | None:
+def endpoint_fix(measured, target, cfg, *, round_index=0) -> list[tuple[int, int, int]] | None:
     """按终点回读误差生成闭环补发指令 [(axis, pulse, duration_ms)]。
 
     只修正 000/001/002/004（003 腕需 E1 标定、005 夹爪不自动加力）。低速慢爬时
@@ -610,15 +631,16 @@ def endpoint_fix(measured, target, cfg) -> list[tuple[int, int, int]] | None:
     单轴误差超过 fix_max_p 时不自动补发，返回 None 交回上层报告超限；
     全部在容差内也返回 None。
     """
-    tol = float(cfg.get("fix_tol_p", 4.0))
-    over = float(cfg.get("fix_overdrive", 1.0))
-    max_p = float(cfg.get("fix_max_p", 45.0))
     frames: list[tuple[int, int, int]] = []
-    for axis in (0, 1, 2, 4):
+    for axis in FIX_AXES:
+        settings = {**cfg, **cfg.get("fix_by_axis", {}).get(f"{axis:03d}", {})}
+        tol = settings.get("fix_tol_p", 4.0)
+        over = settings.get("fix_overdrive", 1.0)
+        max_p = settings.get("fix_max_p", 45.0)
         error = int(target[axis]) - int(measured[axis])
         if abs(error) > max_p:
             return None
-        if abs(error) <= tol:
+        if abs(error) <= tol or round_index >= settings.get("fix_rounds", 2):
             continue
         pulse = int(round(int(target[axis]) + error * over))
         if not 500 <= pulse <= 2500:

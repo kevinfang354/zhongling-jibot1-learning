@@ -12,7 +12,7 @@ def plan(recording, profile, *, speed=1.0, calibration=None, tier=None):
     if profile == "stream":
         if calibration or speed != 1.0:
             raise ValueError("仅电脑组帧支持倍率与标定")
-        points, events, info = smooth_motion.plan(recording, tier=tier)
+        points, events, info = smooth_motion.plan(recording, tier=tier, params_path=smooth_motion.PARAMS_FILE)
     elif profile in ("dense", "group"):
         planner = teach_motion.plan if profile == "dense" else teach_motion.continuous_plan
         points = planner(recording, speed, calibration=calibration)
