@@ -45,13 +45,21 @@ def describe(xs):
     return f"均值 {np.mean(xs):.3g} ± SD {sd}，中位 {mid:g} [Q1 {q1:g}, Q3 {q3:g}]"
 
 
-def paired_effect(diff):
+def paired_stats(diff):
     rng = np.random.default_rng(SEED)
     samples = rng.choice(diff, size=(BOOTSTRAPS, len(diff)))
     lo, hi = np.percentile(np.median(samples, axis=1), [2.5, 97.5])
     pos, neg = sum(d > 0 for d in diff), sum(d < 0 for d in diff)
     n = pos + neg
     p = min(1, 2 * sum(comb(n, i) for i in range(min(pos, neg)+1)) / 2**n)
+    return dict(mean=float(np.mean(diff)), sd=float(np.std(diff, ddof=1)) if len(diff) > 1 else None,
+                median=float(np.median(diff)), ci95=[float(lo), float(hi)], p=p, nonzero=n)
+
+
+def paired_effect(diff):
+    result = paired_stats(diff)
+    lo, hi = result["ci95"]
+    p, n = result["p"], result["nonzero"]
     return (f"{describe(diff)}，配对中位差 95% bootstrap CI [{lo:g}, {hi:g}]，"
             f"双侧符号检验 p={p:.4g}（非零对 {n}）")
 

@@ -132,3 +132,14 @@ with record_run(experiment, ipv_reply, settings, points, tags) as tap:
 - 用 [bench_motion.py](../tools/bench_motion.py) 比较同一录制的规划，用 [tune_motion.py](../tools/tune_motion.py) 复查运动窗口，用 [analyze_endpoint.py](../tools/analyze_endpoint.py) 复核补发前后读数。参见[参数手册](../docs/参数手册.md#终点补发逐轴覆盖)。
 - [候选随机回归](../firmware/harness/test_fuzz.py)只在 MinGW 虚拟总线运行，见[注入范围与结果](../docs/reviews/002_实验固件_候选修复.md#随机属性测试)。
 - 运行 [离线审计](../tools/audit_offline.py) 检查导入副作用和帧字面量，逐项复核[审核记录](../docs/reviews/离线审计.md)中的失败。
+
+## 平台轨迹离线核查
+
+```powershell
+python tools/analyze_stream_trace.py --index logs/e3_full_index.json --nominal 1329,1959,2007,656,1425,1413 --out logs/r13/full
+python tools/analyze_stream_trace.py --trace "logs/e3_gate_full_*_p*.json" --nominal 1329,1959,2007,656,1425,1413 --out logs/r13/gate
+```
+
+只读本地 JSON。可重复指定 `--trace` 文件、通配符或只放轨迹的目录。原始对象含 `columns/samples`，包装对象可含 `trace/group/pair`。`--manifest` 与 `--index` 等价，接受如 `[{"file":"a.json","group":"baseline","pair":1}]` 的清单，路径相对清单文件。仅给清单时按清单取样。一次只分析同工况、同名义终点的一个批次，另查未列入清单的失败记录。省略输出目录则只打印，指定时在 logs/ 或临时目录新建 report.md、runs.csv 和 summary.json，拒绝覆盖。
+
+每轮六轴各三读，以首轮之后的目标划分补发轮次，逐轴记录目标与时刻。仅按完整配对统计最终中位减名义，缺读、中止和缺配对单列。沿用配对重抽和符号检验，超差、三读不稳、时间戳重叠保留供诊断。无 Recorder 单次合同、疑停与视觉复核，不能代替正式 E3。
