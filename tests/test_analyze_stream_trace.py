@@ -51,6 +51,29 @@ class Trace(unittest.TestCase):
         data["samples"][-1][3] = None
         self.assertIsNone(st.analyze(data, GOAL)["axes"]["005"]["median"])
 
+    def test_extra_checks_differ_from_truncation(self):
+        data = trace()
+        data["samples"][1][3] = 1375
+        data["samples"] += [[t, "endpoint", 0, 1500, None] for t in (300, 400, 500)]
+        row = st.analyze(dict(trace=data, group="baseline", pair=1), GOAL)
+        self.assertTrue(row["completed"])
+        self.assertFalse(row["three_reads"])
+        self.assertEqual(row["axes"]["000"]["span"], 126)
+        self.assertEqual(row["axes"]["000"]["median"], 1500)
+        self.assertEqual(row["extra_checks"], ["第 1 轮 000"])
+        other = st.analyze(dict(trace=trace(), group="feedforward", pair=1), GOAL)
+        self.assertEqual(st.summarize([row, other])["pairs"], [])
+        data["samples"].pop()
+        self.assertFalse(st.analyze(data, GOAL)["completed"])
+
+    def test_truncated_prefix(self):
+        data = trace()
+        data["samples"][:0] = [[0, "read", 1, 1500, None]]*(6000-len(data["samples"]))
+        self.assertFalse(st.analyze(data, GOAL)["completed"])
+        self.assertFalse(st.analyze(dict(trace=trace(), smooth_info={"commands": {"002": 2}}),
+                                    GOAL)["completed"])
+        self.assertFalse(st.analyze(trace(), GOAL, meta={"truncated": True})["completed"])
+
     def test_timing(self):
         data = trace()
         data["samples"].insert(1, [100, "target", 1, 1500, 100])

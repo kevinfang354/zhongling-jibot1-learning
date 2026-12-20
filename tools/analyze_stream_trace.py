@@ -18,14 +18,19 @@ from tools.offline_report import read_json, save
 
 GROUPS = ("baseline", "feedforward")
 SCOPE = "平台轨迹子集，非完整 E3"
+TRACE_CAPACITY = 6000  # twin_server.SharedState.native_trace 是定长队列。
 
 
 def endpoint(values, axis, nominal):
-    valid = len(values) == 3 and None not in values
-    mid = median(values) if valid else None
+    # 平台仅对首轮极差大的轴再追加三读，按整组取中位并取整。
+    triple = len(values) == 3 and None not in values
+    extra = (len(values) == 6 and None not in values
+             and max(values[:3])-min(values[:3]) > (25 if axis == 0 else 8))
+    valid = triple or extra
+    mid = round(median(values)) if valid else None
     span = max(values)-min(values) if valid else None
     err = mid-nominal[axis] if valid else None
-    return dict(reads=values, median=mid, span=span, residual=err,
+    return dict(reads=values, three_reads=triple, extra_reads=extra, median=mid, span=span, residual=err,
                 stable=span <= common.STABLE_P if valid else None,
                 within=abs(err) <= AXIS_TOLERANCE[axis] if valid else None)
 
@@ -35,7 +40,8 @@ def analyze(data, nominal, *, name="", meta=None):
     require(isinstance(data, dict), "轨迹须为 JSON 对象")
     trace = data.get("trace", data)
     rows = samples(trace)
-    for obj in (data, trace, meta or {}):
+    sources = (data, trace, meta or {})
+    for obj in sources:
         for flag in ("bad", "aborted", "estop", "truncated", "complete"):
             require(flag not in obj or type(obj[flag]) is bool, f"{flag} 须为布尔值")
     tags = {}
@@ -49,6 +55,7 @@ def analyze(data, nominal, *, name="", meta=None):
     require(pair is None or (type(pair) is int and pair > 0) or
             (isinstance(pair, str) and pair.strip()), "配对号无效")
     ends, overlaps, fixes, checks = {}, [], [], [{}]
+    motion = {f"{a:03}": 0 for a in range(6)}
     targets = reads = 0
     issues = []
     for t, kind, axis, p, duration in rows:
@@ -64,6 +71,8 @@ def analyze(data, nominal, *, name="", meta=None):
                 if len(checks) == 1:
                     checks.append({})
                 fixes.append(dict(round=len(checks)-1, axis=axis, ms=t, pulse=p, duration_ms=duration))
+            else:
+                motion[f"{axis:03}"] += 1
             if t < ends.get(axis, 0):
                 overlaps.append(dict(axis=axis, ms=t, early_ms=ends[axis]-t))
             ends[axis] = t+duration
@@ -71,8 +80,13 @@ def analyze(data, nominal, *, name="", meta=None):
     if not targets or targets == len(fixes):
         issues.append("缺运动指令")
     if any(obj.get("truncated") or obj.get("dropped") or obj.get("complete") is False
-           for obj in (data, trace)):
+           for obj in sources):
         issues.append("轨迹截断")
+    if len(rows) == TRACE_CAPACITY:
+        issues.append("达到平台缓存上限，无法排除前部截断")
+    info = data.get("smooth_info")
+    if isinstance(info, dict) and "commands" in info and info["commands"] != motion:
+        issues.append("运动指令数与计划不一致，可能截断")
     stages = []
     for i, check in enumerate(checks):
         stage = {f"{a:03}": endpoint(check.get(a, []), a, nominal) for a in range(6)}
@@ -82,15 +96,18 @@ def analyze(data, nominal, *, name="", meta=None):
         stages.append(stage)
     aborted = any(obj.get("bad") or obj.get("aborted") or obj.get("estop")
                   or obj.get("status") in ("failed", "aborted", "stopped")
-                  for obj in (data, trace, meta or {}))
+                  for obj in sources)
     if aborted:
         issues.append("记录标记中止或失败")
-    axes = stages[-1]
-    for key, value in axes.items():
-        value["fixes"] = [f for f in fixes if f["axis"] == int(key)]
+    axes = {key: dict(value, fixes=[f for f in fixes if f["axis"] == int(key)])
+            for key, value in stages[-1].items()}
+    three_reads = all(v["three_reads"] for stage in stages for v in stage.values())
+    extra = [f"第 {i} 轮 {k}" for i, stage in enumerate(stages, 1) for k, v in stage.items()
+             if v["extra_reads"]]
     return dict(file=name, **tags, completed=not issues, issues=sorted(set(issues)),
                 status="中止" if aborted else "不完整" if issues else "运动完成",
                 targets=targets, endpoint_reads=reads, overlaps=overlaps, timing_ok=not overlaps,
+                three_reads=three_reads, extra_checks=extra,
                 fix_rounds=len(checks)-1, fixes=fixes, stages=stages, axes=axes,
                 within=all(v["within"] for v in axes.values()) if not issues else None)
 
@@ -98,13 +115,13 @@ def analyze(data, nominal, *, name="", meta=None):
 def summarize(runs):
     buckets, unpaired = {}, []
     for r in runs:
-        if not r["completed"] or r["group"] not in GROUPS or r["pair"] is None:
+        if not r["completed"] or not r["three_reads"] or r["group"] not in GROUPS or r["pair"] is None:
             unpaired.append(r["file"])
             continue
         block = buckets.setdefault(str(r["pair"]), {})
         require(r["group"] not in block, f"重复配对 {r['pair']} {r['group']}")
         block[r["group"]] = r
-    pairs = sorted(k for k, b in buckets.items() if len(b) == 2)
+    pairs = [k for k, b in buckets.items() if len(b) == 2]
     for b in buckets.values():
         if len(b) < 2:
             unpaired.extend(r["file"] for r in b.values())
@@ -135,8 +152,14 @@ def render(result):
     lines += ["", "## 逐次核对", ""]
     for r in result["runs"]:
         errors = [v["residual"] for v in r["axes"].values()]
-        lines.append(f"- {r['file']} {r['status']}，残差 {errors}，容差内 {r['within']}，"
-                     f"补发 {r['fix_rounds']} 轮，同轴重叠 {len(r['overlaps'])} 条。{'、'.join(r['issues'])}")
+        spans = [v["span"] for v in r["axes"].values()]
+        extra = "追加三读 " + "、".join(r["extra_checks"]) + "。" if r["extra_checks"] else ""
+        lines.append(f"- {r['file']} {r['status']}，目标 {r['targets']} 条，终点 {r['endpoint_reads']} 读，"
+                     f"残差 {errors}，极差 {spans}，容差内 {r['within']}，补发 {r['fix_rounds']} 轮，"
+                     f"同轴重叠 {len(r['overlaps'])} 条。{extra}{'、'.join(r['issues'])}")
+        for fix in r["fixes"]:
+            lines.append(f"  - 第 {fix['round']} 轮补发 {fix['axis']:03}，{fix['ms']} ms，"
+                         f"{fix['pulse']} P / {fix['duration_ms']} ms")
     return "\n".join(lines)+"\n"
 
 
@@ -183,8 +206,11 @@ def main(argv=None):
             with (out/"runs.csv").open("x", newline="", encoding="utf-8-sig") as f:
                 for i, r in enumerate(runs):
                     row = {k: v for k, v in r.items() if k not in ("axes", "stages", "fixes", "overlaps", "issues")}
-                    row.update(issues="、".join(r["issues"]), overlaps=len(r["overlaps"]))
+                    row.update(issues="、".join(r["issues"]), overlaps=len(r["overlaps"]),
+                               extra_checks="、".join(r["extra_checks"]))
                     for key, values in r["axes"].items():
+                        row[key+"_initial_residual"] = r["stages"][0][key]["residual"]
+                        row[key+"_fix_count"] = len(values["fixes"])
                         for field, v in values.items():
                             row[key+"_"+field] = json.dumps(v) if isinstance(v, list) else v
                     if not i:
