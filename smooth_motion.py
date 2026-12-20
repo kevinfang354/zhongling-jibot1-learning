@@ -882,6 +882,8 @@ def check_events(start, events, params: SmoothParams | None = None) -> None:
         for axis, pulse, duration in frames:
             if not (0 <= axis < AXES and 500 <= int(pulse) <= 2500 and 1 <= int(duration) <= 9999):
                 raise ValueError("指令参数超出有效范围")
+            if axis == 0 and duration < BASE_MIN_MS:
+                raise ValueError(f"000 底座实际指令时长不得短于 {BASE_MIN_MS} ms")
             if axis in last:
                 prev_due_axis, prev_duration = last[axis]
                 if due < prev_due_axis + prev_duration:
