@@ -71,6 +71,14 @@ class SmoothParams:
     fix_max_p: float = 45.0       # 单轴误差超过此值不自动补发，只报告超限
     fix_rounds: int = 2           # 最多补发并复核几轮
     fix_by_axis: dict = field(default_factory=dict)
+    robust_p: float = 0.0
+    fit_p: float = 0.0
+
+    def __post_init__(self):
+        for key in ("robust_p", "fit_p"):
+            value = getattr(self, key)
+            if type(value) not in (int, float) or not 0 <= value < math.inf:
+                raise ValueError(f"平滑参数 {key} 须为有限非负数")
 
 
 def params_for(tier: str = "standard") -> SmoothParams:
@@ -128,7 +136,7 @@ def load_params(path: Path | str | None = None, tier: str | None = None) -> Smoo
         _validate_fix(values)
     name = tier or saved.get("tier") or "standard"
     base = params_for(name)
-    fields = {}
+    fields = {k: saved[k] for k in ("robust_p", "fit_p") if k in saved}
     for key in ("v", "a", "j", "deadband"):
         if key in saved:
             values = _as_list(saved[key])
@@ -167,6 +175,7 @@ def params_dict(params: SmoothParams) -> dict:
         "guard_ms": params.guard_ms, "late_abort_ms": params.late_abort_ms,
         "hold_merge_ms": params.hold_merge_ms, "min_stroke_p": params.min_stroke_p,
         "path_smooth_p": params.path_smooth_p,
+        "robust_p": params.robust_p, "fit_p": params.fit_p,
         "edge_hold_ms": params.edge_hold_ms,
         "fix_tol_p": params.fix_tol_p, "fix_overdrive": params.fix_overdrive,
         "fix_by_axis": params.fix_by_axis,
@@ -232,14 +241,12 @@ def spike_candidates(t, raw, strokes, threshold, holds):
                            deviation_p=float(deviation[axis]))
 
 
-def clean(points, params: SmoothParams | None = None):
-    """去噪并切分直立运动段，返回 (times, poses, strokes, holds_ms)。
+def _clean_base(t, raw, params):
+    """去噪并切分运动段，返回 (times, poses, strokes)。
 
     strokes 为 (a, b) 结点下标，轨迹从 poses[a] 走到 poses[b]。首尾与静置姿态
     保持，末端细小漂移并入静置段而不改变最终姿态。
     """
-    params = params or params_for()
-    t, raw = _check_recording(points)
     poses = raw.copy()
     dt = np.diff(t)
     static = (np.abs(raw[1:-1] - raw[:-2]) <= HOLD) & (np.abs(raw[1:-1] - raw[2:]) <= HOLD)
@@ -300,6 +307,89 @@ def clean(points, params: SmoothParams | None = None):
         if a < b:
             trimmed.append((a, b))
     return t, poses, trimmed
+
+
+def _rdp_indices(poses, anchors, tolerance):
+    """以六轴欧氏点到有限线段距离为准，在强制保留的结点之间分别简化。"""
+    keep = set(anchors)
+    stack = list(zip(anchors, anchors[1:]))
+    while stack:
+        a, b = stack.pop()
+        if b <= a+1:
+            continue
+        chord = poses[b] - poses[a]
+        offset = poses[a+1:b] - poses[a]
+        length_sq = chord @ chord
+        if length_sq:
+            u = np.clip((offset @ chord) / length_sq, 0, 1)
+            offset = offset - u[:, None] * chord
+        distances = np.linalg.norm(offset, axis=1)
+        j = int(np.argmax(distances))
+        # 闭合往返不能直接压成零行程，否则原轨迹编译器无法规划。
+        if distances[j] > tolerance or (not length_sq and distances[j] > 0):
+            i = a + 1 + j
+            keep.add(i)
+            stack.extend([(a, i), (i, b)])
+    return sorted(keep)
+
+
+def prepare_recording(points, params):
+    """固定原始切段和静置锚点，供规划与离线导出共用。"""
+    t, raw = _check_recording(points)
+    _, poses, strokes = _clean_base(t, raw, params)
+    if not (params.robust_p or params.fit_p):
+        return t, poses, strokes, []
+    holds = list(static_ranges(raw))
+    protected = np.zeros(len(t), dtype=bool)
+    for a, b in holds:
+        protected[a:b+1] = True
+    marked = [[] for _ in strokes]
+    if params.robust_p:
+        for hit in spike_candidates(t, raw, strokes, params.robust_p, holds):
+            marked[hit["stroke"]-1].append(hit)
+
+    corrected = raw.copy()
+    details = []
+    for number, ((a, b), hits) in enumerate(zip(strokes, marked), 1):
+        indices = {h["index"] for h in hits}
+        reason = ""
+        if any(i+1 in indices and i+2 in indices for i in indices):
+            reason = "连续标记超过 2 点"
+        elif len(indices)*10 > (b-a-1)*3:
+            reason = "标记超过内部点的 30%"
+        changes = []
+        if not reason:
+            for h in hits:
+                value = round(h["interp"])
+                if value != h["raw"]:
+                    corrected[h["index"], h["axis"]] = value
+                    changes.append(dict(h, replacement=value))
+        details.append(dict(stroke=number, start=a, end=b, marked=len(indices),
+                            skipped=reason, changes=changes, before=b-a+1))
+
+    if any(d["changes"] for d in details):
+        hold_guard.require(corrected)
+        _, filtered, _ = _clean_base(t, corrected, params)
+        for d in details:
+            if d["changes"]:
+                a, b = d["start"], d["end"]
+                editable = np.flatnonzero(~protected[a+1:b]) + a+1
+                poses[editable] = filtered[editable]
+
+    for d in details:
+        a, b = d["start"], d["end"]
+        if params.fit_p and not d["skipped"]:
+            anchors = [a] + (np.flatnonzero(protected[a+1:b]) + a+1).tolist() + [b]
+            keep = _rdp_indices(poses, anchors, params.fit_p)
+        else:
+            keep = list(range(a, b+1))
+        d.update(keep=keep, after=len(keep))
+    return t, poses, strokes, details
+
+
+def clean(points, params: SmoothParams | None = None):
+    """返回时间、整数姿态、运动段。拟合只影响规划时选用的路点。"""
+    return prepare_recording(points, params or params_for())[:3]
 
 
 def _scurve_phases(L: float, V: float, A: float, J: float):
@@ -508,7 +598,7 @@ def plan(points, params: SmoothParams | None = None, *, tier: str | None = None,
          params_path: Path | str | None = None):
     """返回 (points, events, info)。events 为 [(due_ms, [(axis, pulse, duration_ms), ...])]。"""
     params = params or load_params(params_path, tier)
-    t, poses, strokes = clean(points, params)
+    t, poses, strokes, processing = prepare_recording(points, params)
     if not strokes:
         raise ValueError("没有可复现的运动")
     events: dict[int, list] = {}
@@ -522,7 +612,7 @@ def plan(points, params: SmoothParams | None = None, *, tier: str | None = None,
     for index, (a, b) in enumerate(strokes):
         hold = min(int(round(float(t[a]))), params.edge_hold_ms) if index == 0 else int(round(float(t[a] - t[prev_knot])))
         t_start = hold if index == 0 else t_prev_end + hold
-        knots = poses[a:b + 1].astype(float)
+        knots = (poses[processing[index]["keep"]] if processing else poses[a:b+1]).astype(float)
         tt, Q, info = _stroke_trajectory(knots, params)
         speed_list.append(info)
         moving = [i for i in range(AXES) if float(np.max(np.abs(Q[:, i] - Q[0, i]))) > 0]
@@ -606,6 +696,8 @@ def plan(points, params: SmoothParams | None = None, *, tier: str | None = None,
         strokes=[(int(a), int(b)) for a, b in strokes],
         speeds=speed_list,
     )
+    if processing:
+        info_out["processing"] = processing
     return sample_points, ordered, info_out
 
 
