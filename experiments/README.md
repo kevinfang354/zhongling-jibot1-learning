@@ -125,3 +125,5 @@ with record_run(experiment, ipv_reply, settings, points, tags) as tap:
 ## 上机前离线演练
 
 运行 `python tools/rehearse.py --out <空目录>`，默认 logs/rehearsal/。重跑另选空目录，核对 report.json。仅 002 合成网格，参数和读数均为接口测试常量。计划包带 synthetic 标记，不能直接交预检。E5 只读取原预注册测试的固定合成夹具，不读写现场规则或冻结候选。临时论文表仅复用排版，正式导出仍拒绝合成运行。
+
+运行 [离线审计](../tools/audit_offline.py) 检查导入副作用和帧字面量，逐项复核[审核记录](../docs/reviews/离线审计.md)中的失败。
