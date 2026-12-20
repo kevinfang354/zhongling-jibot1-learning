@@ -188,6 +188,50 @@ def _check_recording(points) -> tuple[np.ndarray, np.ndarray]:
     return t, raw
 
 
+def static_ranges(raw):
+    """所有极大静置区间（含两端），缓慢漂移时不同窗口可有交集。"""
+    start = 0
+    for end, row in enumerate(raw):
+        if end == start:
+            low = high = row
+            continue
+        lo, hi = np.minimum(low, row), np.maximum(high, row)
+        if (hi - lo <= 2).all():
+            low, high = lo, hi
+            continue
+        if end - start >= 3:
+            yield start, end - 1
+        # 保留仍能与新点组成静置窗口的后缀，避免漏掉短暂停顿。
+        low = high = row
+        start = end
+        while start:
+            lo, hi = np.minimum(low, raw[start-1]), np.maximum(high, raw[start-1])
+            if (hi - lo > 2).any():
+                break
+            low, high = lo, hi
+            start -= 1
+    if len(raw) - start >= 3:
+        yield start, len(raw) - 1
+
+
+def spike_candidates(t, raw, strokes, threshold, holds):
+    """按原始邻点同时判定，轴号从 0 起，段号从 1 起。"""
+    protected = np.zeros(len(t), dtype=bool)
+    for a, b in holds:
+        protected[a:b+1] = True
+    for number, (a, b) in enumerate(strokes, 1):
+        for i in range(a+1, b):
+            if protected[i]:
+                continue
+            fraction = (t[i] - t[i-1]) / (t[i+1] - t[i-1])
+            chord = raw[i-1] + (raw[i+1] - raw[i-1]) * fraction
+            deviation = np.abs(raw[i] - chord)
+            for axis in np.flatnonzero(deviation >= threshold):
+                yield dict(stroke=number, index=i, ms=float(t[i]), axis=int(axis),
+                           raw=float(raw[i, axis]), interp=float(chord[axis]),
+                           deviation_p=float(deviation[axis]))
+
+
 def clean(points, params: SmoothParams | None = None):
     """去噪并切分直立运动段，返回 (times, poses, strokes, holds_ms)。
 
