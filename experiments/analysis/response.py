@@ -130,7 +130,7 @@ def report(runs):
 
 其他轴末次指令范围不足以识别两条曲线。E1 要补全双向区间，再做独立留出轨迹 E3。不同轨迹的合成可逆模型测试仅验证软件。
 """
-    (ROOT/'docs/reviews/002_换段响应.md').write_text(result, encoding='utf8')
+    (ROOT/'docs/reviews/002_换段响应.md').write_text(result, encoding='utf8', newline='\n')
 
 
 if __name__ == '__main__':

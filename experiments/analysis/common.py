@@ -189,7 +189,7 @@ def analyze(exp, name, measure, evaluate, base=BASE, draw=None, *, out=None):
         writer = csv.DictWriter(f, fields, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
-    (table / (name+".md")).write_text(report, encoding="utf8")
+    (table / (name+".md")).write_text(report, encoding="utf8", newline="\n")
     if draw:
         draw(dest, valid)
     return ok, report

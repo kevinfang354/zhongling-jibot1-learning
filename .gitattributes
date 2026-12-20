@@ -4,6 +4,8 @@
 *.bat text eol=crlf
 *.py text eol=lf
 *.md text eol=lf
+experiments/tables/*.csv text eol=lf
+experiments/figures/*.svg text eol=lf
 *.json text eol=lf
 
 *.hex -text

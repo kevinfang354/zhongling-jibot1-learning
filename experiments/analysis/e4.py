@@ -65,7 +65,7 @@ def draw(base, rows):
                           for r in rows if r["run_id"] == key)
         svg.append(f'<polyline points="{points}" stroke="{color}" stroke-width="2" fill="none"/>')
         svg.append(f'<text x="80" y="{290+20*i}" fill="{color}">{escape(key)}</text>')
-    (dest/"E4_height.svg").write_text("\n".join(svg+["</svg>"]), encoding="utf8")
+    (dest/"E4_height.svg").write_text("\n".join(svg+["</svg>"]), encoding="utf8", newline="\n")
 
 
 def run(base=BASE, *, out=None):

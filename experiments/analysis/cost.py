@@ -143,7 +143,7 @@ def run(source, dest=BASE/"tables"):
     else:
         for row in (HEADER, ["---"]*len(HEADER), *rows):
             lines.append("| " + " | ".join(str(x).replace("|", "&#124;").replace("\n", " ") for x in row) + " |")
-    paths[1].write_text("\n".join(lines)+"\n", encoding="utf8")
+    paths[1].write_text("\n".join(lines)+"\n", encoding="utf8", newline="\n")
     return rows
 
 

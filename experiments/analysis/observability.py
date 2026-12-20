@@ -94,7 +94,7 @@ def run(dest=BASE.parent, threshold=100, fps=()):
         q = " / ".join(f"{r[k+'_ms']:.2f}" for k in ("p50", "p90", "p99", "max"))
         limits = "|".join(f"{j['L80_ms']} / {j['L95_ms']}" for j in rows[i:i+3])
         lines.append(f"|{r['run_id']}|{r['axis']}|{r['n']}|{q}|{r['fraction_gt']:.2%}|{limits}|")
-    (table/"C3_observability.md").write_text("\n".join(lines)+"\n", encoding="utf8")
+    (table/"C3_observability.md").write_text("\n".join(lines)+"\n", encoding="utf8", newline="\n")
     moving = [r for r in rows if r["run_id"] == "汇总" and r["axis"] == MOVING]
     summary = "，".join(f"k={r['k']} 需 {r['L80_ms']} / {r['L95_ms']} ms" for r in moving)
     report = f"""# 采样可观测性
@@ -121,7 +121,7 @@ max(0, min(1, L/D−k+1))。derive_e5_rule.py 的候选 min_pause_ms=3D，
 e5.stalls 另要求帧内投影极差合格、边界覆盖，间隔超过 max_gap_ms=1.5D 整窗无效，
 合格区间取并集。须另核同步、缺帧与慢速误报。本分析不产生冻结规则，不能替代预注册。
 """
-    (reviews/"采样可观测性.md").write_text(report, encoding="utf8")
+    (reviews/"采样可观测性.md").write_text(report, encoding="utf8", newline="\n")
     return rows
 
 

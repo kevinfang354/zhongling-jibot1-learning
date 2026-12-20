@@ -101,7 +101,7 @@ def run(dest=BASE.parent):
         if r["改善量"] != "" and r["改善量"] == r["最小80效应"]:
             summary.append(f"- {r['实验']}，{r['来源']}，单次 SD {sd} {r['单位']}，"
                            f"80% 检出至少需 {r['改善量']} {r['单位']}。")
-    (table/"C2_power.md").write_text("\n".join(lines)+"\n", encoding="utf8")
+    (table/"C2_power.md").write_text("\n".join(lines)+"\n", encoding="utf8", newline="\n")
     report = f"""# 样本量与检出能力
 
 {LABEL}
@@ -136,7 +136,7 @@ def run(dest=BASE.parent):
 
 这是主指标的检出能力，未计组中位数、其他轴、失败和安全否决条件。显著性也不能替代批次验收。
 """
-    (reviews/"样本量与检出能力.md").write_text(report, encoding="utf8")
+    (reviews/"样本量与检出能力.md").write_text(report, encoding="utf8", newline="\n")
     return rows
 
 
