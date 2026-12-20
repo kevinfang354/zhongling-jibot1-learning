@@ -55,7 +55,7 @@ with Recorder.start_run("E2", ipv_reply, settings, points, tags) as run:
 5. [e5.py](analysis/e5.py) → E5_firmware。仍暂停。tags.group 为 G/E，各 10 次，固定 pair、condition，分别留 firmware_sha256、实际 IPV、commands 的启动 packet 帧及 summary.start_ack，实验组另留 summary.ipev。lease_ok、no_late_abort、estop_verified、no_extra_compensation 须真。当前只接受 vision.source=side_video 且 synchronized、fixed_view 为真。开跑前在 tags.stall_rule 冻结 span_px、min_pause_ms、max_gap_ms、windows_ms（仅包含预期运动，排除计划保持）与 frozen=true。vision.windows 每项含 start_ms、end_ms 和 samples=[[相对毫秒,002 跟踪点沿运动方向的像素坐标],…]。边界必须覆盖，不插帧，过大间隔整次无效。窗内像素极差不超限且时长达阈值的区间取并集累计 ms。主指标疑停累计 ms。待实物标尺、帧率和噪声确定阈值与同步方案，未定不得启动。被动总线尚无独立实测解码合同。
 6. [e6.py](analysis/e6.py) → E6_grasp。仅首次 n=1。tags.cell、template_id，vision.offset_xy_mm、final_location 和 four_points_stable、unique_yellow、hover_aligned、confirmed，summary 的 jaw_verified、return_authorized、no_contact、no_slip、returned_with_block 必填。任一检查非真即失败。记录平面范数、六轴误差及最终位置，不推断多格成功率。
 
-以上字段须由采集端与人工判读共同写入，记录器不自动判定安全、分组、标尺、视频同步或停顿。人工确认、独立断动力和每份 SOP 前置条件仍有效。所有样本量及阈值是方案值，未产生 E1–E6 实测结果。
+以上字段须由采集端与人工判读共同写入，记录器不自动判定安全、分组、标尺、视频同步或停顿。人工确认、独立断动力和每份 SOP 前置条件仍有效。本节样本量及阈值是方案值。另见[历史 E1 实测与 E3 平台子集](../docs/reviews/论文实验素材_E1_E3.md)，不替代完整预注册实验。
 
 ## 数据合同 v2 与校验器
 
