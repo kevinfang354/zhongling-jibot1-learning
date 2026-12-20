@@ -385,13 +385,30 @@ def prepare_recording(points, params):
                 editable = np.flatnonzero(~protected[a+1:b]) + a+1
                 poses[editable] = filtered[editable]
 
+    # 前段即使底座静止，改变段长也会平移后续 000 指令。
+    last_base = -1
+    if params.fit_p:
+        last_base = max((b for a, b in strokes if np.ptp(poses[a:b+1, 0])), default=-1)
     for d in details:
         a, b = d["start"], d["end"]
+        keep = list(range(a, b+1))
+        d.update(fit_skipped="", fit_skipped_points=0)
         if params.fit_p and not d["skipped"]:
             anchors = [a] + (np.flatnonzero(protected[a+1:b]) + a+1).tolist() + [b]
-            keep = _rdp_indices(poses, anchors, params.fit_p)
-        else:
-            keep = list(range(a, b+1))
+            candidate = _rdp_indices(poses, anchors, params.fit_p)
+            if len(candidate) < len(keep) and b <= last_base:
+                original = _base_schedule(poses[a:b+1], params, b < last_base)
+                try:
+                    fitted = _base_schedule(poses[candidate], params, b < last_base)
+                except ValueError:
+                    d["fit_skipped"] = "候选轨迹无法规划"
+                else:
+                    if original != fitted:
+                        d["fit_skipped"] = "底座 000 指令变化"
+            if d["fit_skipped"]:
+                d["fit_skipped_points"] = len(keep) - len(candidate)
+            else:
+                keep = candidate
         d.update(keep=keep, after=len(keep))
     return t, poses, strokes, details
 
@@ -603,6 +620,79 @@ def _add(events: dict[int, list], due: int, frames: list[tuple[int, int, int]]) 
     events.setdefault(int(due), []).extend(frames)
 
 
+def _plan_stroke(knots, params):
+    """按段内相对时间生成指令块和采样点，底座保护与正式规划共用。"""
+    blocks = []
+    sample_points = []
+    tt, Q, info = _stroke_trajectory(knots, params)
+    moving = [i for i in range(AXES) if float(np.max(np.abs(Q[:, i] - Q[0, i]))) > 0]
+    base_moves = 0 in moving
+    others = [i for i in moving if i != 0]
+    grid = _chunk_bounds(tt, Q, moving, params)
+    lead = BASE_LEAD_MS if base_moves else 0
+    sent = np.rint(Q[0]).astype(int)
+    dt_ms = float(tt[1] - tt[0]) * 1000.0
+
+    def target_at(ms: int) -> dict[int, int]:
+        idx = min(len(tt) - 1, max(0, int(round(ms / dt_ms))))
+        row = np.rint(Q[idx]).astype(int)
+        return {axis: int(row[axis]) for axis in moving}
+
+    def emit(start_ms: int, end_ms: int, axes: list[int], due: int, look_ms: int | None = None) -> None:
+        target = target_at(end_ms)
+        duration = max(60, end_ms - start_ms - params.guard_ms)
+        frames = []
+        last = end_ms == grid[-1]
+        nxt = target_at(look_ms) if look_ms is not None else {}
+        for axis in axes:
+            value = target[axis]
+            delta = value - int(sent[axis])
+            if delta == 0:
+                continue
+            if abs(delta) <= params.deadband[axis] and not last:
+                # 死区内的微小变化暂不下发；但若下一块会超过死区，现在就发，避免累积成一次大步。
+                if axis in nxt and abs(nxt[axis] - int(sent[axis])) > params.deadband[axis]:
+                    pass
+                else:
+                    continue
+            frames.append((int(axis), int(value), int(duration)))
+            sent[axis] = value
+        if frames:
+            blocks.append((due, frames))
+
+    # 001–005 使用完整网格；000 用同一网格中 ≥300 ms 的子集，避免同轴重叠与事件碰撞。
+    for k in range(len(grid) - 1):
+        if others:
+            look = grid[k + 2] if k + 2 < len(grid) else None
+            emit(grid[k], grid[k + 1], others, grid[k] + lead, look)
+    if base_moves:
+        k = 0
+        while k < len(grid) - 1:
+            end = k + 1
+            while end < len(grid) - 1 and grid[end] - grid[k] < BASE_MIN_MS:
+                end += 1
+            if grid[-1] - grid[k] < BASE_MIN_MS:
+                end = len(grid) - 1
+            else:
+                while 0 < grid[-1] - grid[end] < BASE_MIN_MS:
+                    end += 1
+            emit(grid[k], grid[end], [0], grid[k])
+            k = end
+    for g in grid[1:-1]:
+        idx = min(len(tt) - 1, int(round(g / dt_ms)))
+        sample_points.append([int(g + lead), [int(round(x)) for x in Q[idx]]])
+    t_end = int(round(float(tt[-1]) * 1000.0) + lead)
+    sample_points.append([t_end, [int(round(x)) for x in Q[-1]]])
+    return blocks, sample_points, info
+
+
+def _base_schedule(knots, params, protect_end):
+    blocks, samples, _ = _plan_stroke(knots.astype(float), params)
+    commands = [(due, pulse, duration) for due, frames in blocks
+                for axis, pulse, duration in frames if axis == 0]
+    return commands, samples[-1][0] if protect_end else None
+
+
 def plan(points, params: SmoothParams | None = None, *, tier: str | None = None,
          params_path: Path | str | None = None):
     """返回 (points, events, info)。events 为 [(due_ms, [(axis, pulse, duration_ms), ...])]。"""
@@ -614,7 +704,6 @@ def plan(points, params: SmoothParams | None = None, *, tier: str | None = None,
     sample_points: list[list] = [[0, [int(x) for x in poses[0]]]]
     counts = [0] * AXES
     chunks = 0
-    base_chunks = 0
     speed_list: list[dict] = []
     t_prev_end = 0
     prev_knot = 0
@@ -622,74 +711,15 @@ def plan(points, params: SmoothParams | None = None, *, tier: str | None = None,
         hold = min(int(round(float(t[a]))), params.edge_hold_ms) if index == 0 else int(round(float(t[a] - t[prev_knot])))
         t_start = hold if index == 0 else t_prev_end + hold
         knots = (poses[processing[index]["keep"]] if processing else poses[a:b+1]).astype(float)
-        tt, Q, info = _stroke_trajectory(knots, params)
+        blocks, samples, info = _plan_stroke(knots, params)
         speed_list.append(info)
-        moving = [i for i in range(AXES) if float(np.max(np.abs(Q[:, i] - Q[0, i]))) > 0]
-        base_moves = 0 in moving
-        others = [i for i in moving if i != 0]
-        grid = _chunk_bounds(tt, Q, moving, params)
-        lead = BASE_LEAD_MS if base_moves else 0
-        sent = np.rint(Q[0]).astype(int)
-        dt_ms = float(tt[1] - tt[0]) * 1000.0
-
-        def target_at(ms: int) -> dict[int, int]:
-            idx = min(len(tt) - 1, max(0, int(round(ms / dt_ms))))
-            row = np.rint(Q[idx]).astype(int)
-            return {axis: int(row[axis]) for axis in moving}
-
-        def emit(start_ms: int, end_ms: int, axes: list[int], due: int, look_ms: int | None = None) -> None:
-            nonlocal chunks
-            target = target_at(end_ms)
-            duration = max(60, end_ms - start_ms - params.guard_ms)
-            frames = []
-            last = end_ms == grid[-1]
-            nxt = target_at(look_ms) if look_ms is not None else {}
-            for axis in axes:
-                value = target[axis]
-                delta = value - int(sent[axis])
-                if delta == 0:
-                    continue
-                if abs(delta) <= params.deadband[axis] and not last:
-                    # 死区内的微小变化暂不下发；但若下一块会超过死区，现在就发，避免累积成一次大步。
-                    if axis in nxt and abs(nxt[axis] - int(sent[axis])) > params.deadband[axis]:
-                        pass
-                    else:
-                        continue
-                frames.append((int(axis), int(value), int(duration)))
-                sent[axis] = value
-            if frames:
-                _add(events, due, frames)
-                for axis, _, _ in frames:
-                    counts[axis] += 1
-                chunks += 1
-
-        # 001–005 使用完整网格；000 用同一网格中 ≥300 ms 的子集，避免同轴重叠与事件碰撞。
-        for k in range(len(grid) - 1):
-            if others:
-                look = grid[k + 2] if k + 2 < len(grid) else None
-                emit(grid[k], grid[k + 1], others, t_start + grid[k] + lead, look)
-        if base_moves:
-            k = 0
-            while k < len(grid) - 1:
-                end = k + 1
-                while end < len(grid) - 1 and grid[end] - grid[k] < BASE_MIN_MS:
-                    end += 1
-                if grid[-1] - grid[k] < BASE_MIN_MS:
-                    end = len(grid) - 1
-                else:
-                    while 0 < grid[-1] - grid[end] < BASE_MIN_MS:
-                        end += 1
-                before = counts[0]
-                emit(grid[k], grid[end], [0], t_start + grid[k])
-                if counts[0] > before:
-                    base_chunks += 1
-                k = end
-        for g in grid[1:-1]:
-            idx = min(len(tt) - 1, int(round(g / dt_ms)))
-            sample_points.append([int(t_start + g + lead), [int(round(x)) for x in Q[idx]]])
-        t_end = int(t_start + round(float(tt[-1]) * 1000.0) + lead)
-        sample_points.append([t_end, [int(round(x)) for x in Q[-1]]])
-        t_prev_end = t_end
+        chunks += len(blocks)
+        for due, frames in blocks:
+            _add(events, t_start + due, frames)
+            for axis, _, _ in frames:
+                counts[axis] += 1
+        sample_points.extend([t_start + ms, pose] for ms, pose in samples)
+        t_prev_end = sample_points[-1][0]
         prev_knot = b
     ordered = [(int(due), tuple(frames)) for due, frames in sorted(events.items())]
     if not ordered:
@@ -700,7 +730,7 @@ def plan(points, params: SmoothParams | None = None, *, tier: str | None = None,
     info_out = dict(
         profile="stream", tier=params.tier, params=params_dict(params),
         duration_ms=duration,
-        events=len(ordered), chunks=chunks, base_chunks=base_chunks,
+        events=len(ordered), chunks=chunks, base_chunks=counts[0],
         commands={f"{i:03d}": counts[i] for i in range(AXES)},
         strokes=[(int(a), int(b)) for a, b in strokes],
         speeds=speed_list,

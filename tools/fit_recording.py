@@ -50,7 +50,8 @@ def derive(points, params):
         motion[a:b+1] = True
     if not details:
         details = [dict(stroke=n, start=a, end=b, before=b-a+1, after=b-a+1,
-                        marked=0, candidates=[], skipped="", changes=[], keep=list(range(a, b+1)))
+                        marked=0, candidates=[], skipped="", changes=[], keep=list(range(a, b+1)),
+                        fit_skipped="", fit_skipped_points=0)
                    for n, (a, b) in enumerate(strokes, 1)]
     changes = []
     for d in details:
@@ -74,6 +75,7 @@ def derive(points, params):
                              replacement=int(output[i, axis])) for i, axis in np.argwhere(raw != output)]
     return derived, dict(strokes=details, changes=changes, replaced_points=len({h["index"] for h in changes}),
                          replaced_axes=len(changes), exported_changes=exported_changes,
+                         fit_skipped_points=sum(d["fit_skipped_points"] for d in details),
                          deviation=deviation((output-raw)[motion]))
 
 
@@ -102,7 +104,9 @@ def render(r):
         yield f"第 {h['stroke']} 段 {h['ms']:g} ms 轴 {h['axis']:03d}  {h['raw']:g} → {h['replacement']} P"
     for d in r["strokes"]:
         yield (f"第 {d['stroke']} 段路点 {d['before']} → {d['after']}，标记 {d['marked']} 点"
-               + (f"，整段跳过（{d['skipped']}）" if d["skipped"] else ""))
+               + (f"，整段跳过（{d['skipped']}）" if d["skipped"] else "")
+               + (f"，跳过简化（{d['fit_skipped']}），保留候选拟删的 {d['fit_skipped_points']} 点"
+                  if d["fit_skipped"] else ""))
     if any(d["before"] != d["after"] for d in r["strokes"]):
         yield "派生文件实际改动（含拟合回填）"
         for h in r["exported_changes"]:

@@ -69,6 +69,28 @@ class FitRecording(unittest.TestCase):
         self.assertEqual(out[12][1][2], 1500)
         self.assertTrue(sm.plan(out)[1])
 
+    def test_cli_reports_base_protection_after_robust_replacement(self):
+        rows = self.rows
+        for _, pose in rows:
+            pose[0] += (pose[1]-1500)//2
+        rows[10][1][2] += 6
+        dirty = deepcopy(rows)
+        dirty[17][1][2] += 30
+        self.src.write_text(json.dumps(dict(synthetic=True, points=dirty)))
+        args = [str(self.src), "--robust-p", "12", "--fit-p", "4", "--out"]
+        with redirect_stdout(io.StringIO()) as buf:
+            self.assertEqual(fit.main(args + [str(self.out), "--json"]), 0)
+        report = json.loads(buf.getvalue())
+        detail, = report["strokes"]
+        self.assertEqual(detail["fit_skipped"], "底座 000 指令变化")
+        self.assertEqual(detail["fit_skipped_points"], 19)
+        self.assertEqual(report["fit_skipped_points"], 19)
+        self.assertEqual(report["replaced_points"], 1)
+        self.assertEqual(json.loads(self.out.read_bytes())["points"], rows)
+        with redirect_stdout(io.StringIO()) as buf:
+            self.assertEqual(fit.main(args + [str(self.out.with_name("text.json"))]), 0)
+        self.assertIn("跳过简化（底座 000 指令变化），保留候选拟删的 19 点", buf.getvalue())
+
     def test_no_overwrite(self):
         self.out.write_bytes(b"reserved")
         with redirect_stderr(io.StringIO()):

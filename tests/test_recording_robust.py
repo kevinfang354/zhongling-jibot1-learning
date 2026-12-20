@@ -18,6 +18,10 @@ def synthetic():
     return [[100*i, [1500, 1500+x, 1500+y, 1500, 1500, 1500]] for i, (x, y) in enumerate(xy)]
 
 
+def base_events(events):
+    return [(ms, p, duration) for ms, frames in events for axis, p, duration in frames if axis == 0]
+
+
 class Robust(unittest.TestCase):
     def setUp(self):
         self.rows = synthetic()
@@ -130,6 +134,66 @@ class Robust(unittest.TestCase):
         self.assertEqual(poses[41].tolist(), rows[41][1])
         _, events, _ = sm.plan(rows, cfg)
         sm.check_events(rows[0][1], events, cfg)
+
+    def test_fit_protects_moving_base_but_keeps_static_base_turn(self):
+        rows = self.rows[26:]
+        rows[10][1][1] += 6
+        cfg = replace(sm.params_for(), fit_p=4)
+        _, events, info = sm.plan(rows, cfg)
+        self.assertEqual(base_events(events), [])
+        self.assertEqual(info["processing"][0]["keep"], [5, 15, 25])
+        for i, (_, pose) in enumerate(rows):
+            pose[0] += min(max(i-5, 0), 20)*5
+        expected = base_events(sm.plan(rows)[1])
+        self.assertTrue(expected)
+        _, events, info = sm.plan(rows, cfg)
+        detail, = info["processing"]
+        self.assertEqual(detail["keep"], list(range(5, 26)))
+        self.assertEqual(detail["fit_skipped"], "底座 000 指令变化")
+        self.assertEqual(detail["fit_skipped_points"], 18)
+        self.assertEqual(base_events(events), expected)
+
+    def test_fit_allows_identical_moving_base_schedule(self):
+        rows = self.rows[:31]
+        for _, pose in rows:
+            pose[0] = pose[1]
+        _, events, info = sm.plan(rows, replace(sm.params_for(), fit_p=2))
+        self.assertEqual(info["processing"][0]["keep"], [5, 25])
+        self.assertTrue(base_events(events))
+        self.assertEqual(base_events(events), base_events(sm.plan(rows)[1]))
+
+    def test_fit_protects_later_base_start_after_stationary_base_stroke(self):
+        rows = self.rows
+        rows[14][1][2] += 6
+        for i, (_, pose) in enumerate(rows):
+            pose[0] += min(max(i-31, 0), 20)*5
+        _, events, info = sm.plan(rows, replace(sm.params_for(), fit_p=4))
+        self.assertEqual(info["processing"][0]["fit_skipped_points"], 19)
+        self.assertTrue(base_events(events))
+        self.assertEqual(base_events(events), base_events(sm.plan(rows)[1]))
+
+    def test_real_fit_preserves_all_base_events(self):
+        path = Path(sm.__file__).parent/"teach_recording.json"
+        if not path.is_file():
+            self.skipTest("未附实录")
+        rows = json.loads(path.read_text(encoding="utf-8"))["points"]
+        for tier in sm.TIERS:
+            for robust in (0, 12):
+                cfg = replace(sm.params_for(tier), robust_p=robust)
+                expected = base_events(sm.plan(rows, cfg)[1])
+                self.assertTrue(expected)
+                for fit in (2, 4):
+                    with self.subTest(tier=tier, robust=robust, fit=fit):
+                        fitted = replace(cfg, fit_p=fit)
+                        _, events, info = sm.plan(rows, fitted)
+                        sm.check_events(rows[0][1], events, fitted)
+                        self.assertEqual(base_events(events), expected)
+                        first, second = info["processing"]
+                        self.assertEqual([first["after"], second["after"]], [21, 19])
+                        self.assertEqual(first["skipped"], "连续标记超过 2 点" if robust else "")
+                        self.assertEqual(first["fit_skipped"], "" if robust else "底座 000 指令变化")
+                        self.assertEqual(second["fit_skipped"], "底座 000 指令变化")
+                        self.assertEqual(second["fit_skipped_points"], 14)
 
     def test_merged_hold_and_closed_path(self):
         rows = self.rows[:28] + self.rows[32:]
