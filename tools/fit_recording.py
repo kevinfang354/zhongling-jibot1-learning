@@ -50,7 +50,7 @@ def derive(points, params):
         motion[a:b+1] = True
     if not details:
         details = [dict(stroke=n, start=a, end=b, before=b-a+1, after=b-a+1,
-                        marked=0, skipped="", changes=[], keep=list(range(a, b+1)))
+                        marked=0, candidates=[], skipped="", changes=[], keep=list(range(a, b+1)))
                    for n, (a, b) in enumerate(strokes, 1)]
     changes = []
     for d in details:

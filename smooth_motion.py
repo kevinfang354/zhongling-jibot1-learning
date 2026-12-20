@@ -224,20 +224,29 @@ def static_ranges(raw):
 
 
 def spike_candidates(t, raw, strokes, threshold, holds):
-    """按原始邻点同时判定，轴号从 0 起，段号从 1 起。"""
+    """按原始五点窗口的 Theil–Sen 直线残差判定，轴号从 0 起，段号从 1 起。"""
     protected = np.zeros(len(t), dtype=bool)
     for a, b in holds:
         protected[a:b+1] = True
+    left, right = np.triu_indices(5, 1)
     for number, (a, b) in enumerate(strokes, 1):
+        # 五点中单个离群点只影响十对斜率中的四对。段边向内平移，短段不猜测。
+        if b-a+1 < 5:
+            continue
         for i in range(a+1, b):
             if protected[i]:
                 continue
-            fraction = (t[i] - t[i-1]) / (t[i+1] - t[i-1])
-            chord = raw[i-1] + (raw[i+1] - raw[i-1]) * fraction
-            deviation = np.abs(raw[i] - chord)
+            start = min(max(i-2, a), b-4)
+            q = raw[start:start+5]
+            dt = t[start:start+5] - t[i]
+            slopes = (q[right] - q[left]) / (dt[right] - dt[left])[:, None]
+            slope = np.median(slopes, axis=0)
+            baseline = np.median(q - dt[:, None] * slope, axis=0)
+            deviation = np.abs(raw[i] - baseline)
             for axis in np.flatnonzero(deviation >= threshold):
+                predicted = float(baseline[axis])
                 yield dict(stroke=number, index=i, ms=float(t[i]), axis=int(axis),
-                           raw=float(raw[i, axis]), interp=float(chord[axis]),
+                           raw=float(raw[i, axis]), baseline=predicted, interp=predicted,
                            deviation_p=float(deviation[axis]))
 
 
@@ -360,12 +369,12 @@ def prepare_recording(points, params):
         changes = []
         if not reason:
             for h in hits:
-                value = round(h["interp"])
+                value = round(h["baseline"])
                 if value != h["raw"]:
                     corrected[h["index"], h["axis"]] = value
                     changes.append(dict(h, replacement=value))
         details.append(dict(stroke=number, start=a, end=b, marked=len(indices),
-                            skipped=reason, changes=changes, before=b-a+1))
+                            candidates=hits, skipped=reason, changes=changes, before=b-a+1))
 
     if any(d["changes"] for d in details):
         hold_guard.require(corrected)

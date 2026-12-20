@@ -21,7 +21,49 @@ def synthetic():
 class Robust(unittest.TestCase):
     def setUp(self):
         self.rows = synthetic()
-        self.cfg = replace(sm.params_for(), robust_p=16)
+        self.cfg = replace(sm.params_for(), robust_p=12)
+
+    def test_isolated_spikes_on_linear_ramps(self):
+        for step in (10, 60, 80):
+            values = [0]*5 + [step*i for i in range(1, 13)] + [step*12]*5
+            rows = [[i*130, [1500, 1100+x, 1500, 1500, 1500, 1500]] for i, x in enumerate(values)]
+            t, reference, strokes = sm.clean(rows)
+            self.assertEqual(sm.prepare_recording(rows, self.cfg)[3][0]["candidates"], [])
+            for size in (30, 60, 100):
+                with self.subTest(step=step, size=size):
+                    dirty = deepcopy(rows)
+                    dirty[10][1][1] += size
+                    times, poses, actual, details = sm.prepare_recording(dirty, self.cfg)
+                    np.testing.assert_array_equal(times, t)
+                    self.assertEqual(actual, strokes)
+                    hit, = details[0]["candidates"]
+                    self.assertEqual((hit["index"], hit["axis"], hit["deviation_p"]), (10, 1, size))
+                    change, = details[0]["changes"]
+                    self.assertEqual(change["replacement"], rows[10][1][1])
+                    self.assertLessEqual(np.abs(poses-reference).max(), 0.1*size)
+                    np.testing.assert_array_equal(poses[:5], reference[:5])
+                    np.testing.assert_array_equal(poses[-6:], reference[-6:])
+                    samples, events, _ = sm.plan(dirty, self.cfg)
+                    sm.check_events(rows[0][1], events, self.cfg)
+                    self.assertEqual((samples[0][1], samples[-1][1]), (rows[0][1], rows[-1][1]))
+
+    def test_seeded_fit_preserves_strokes_and_holds(self):
+        rng = np.random.default_rng(20261220)
+        for _ in range(20):
+            rows = deepcopy(self.rows)
+            i = int(rng.integers(7, 24))
+            rows[i][1][1] += int(rng.choice([-100, -60, -30, 30, 60, 100]))
+            cfg = replace(self.cfg, fit_p=int(rng.choice([2, 4])))
+            t, base, strokes = sm.clean(rows)
+            times, poses, actual, details = sm.prepare_recording(rows, cfg)
+            np.testing.assert_array_equal(times, t)
+            self.assertEqual(strokes, actual)
+            self.assertEqual([h["index"] for d in details for h in d["changes"]], [i])
+            for a, b in sm.static_ranges(np.array([p for _, p in rows])):
+                np.testing.assert_array_equal(poses[a:b+1], base[a:b+1])
+            for (a, b), d in zip(strokes, details):
+                self.assertEqual((d["keep"][0], d["keep"][-1]), (a, b))
+                np.testing.assert_array_equal(poses[[a, b]], base[[a, b]])
 
     def test_spike_path_and_anchors(self):
         dirty = deepcopy(self.rows)
@@ -32,7 +74,7 @@ class Robust(unittest.TestCase):
         self.assertEqual(actual, strokes)
         error = np.abs(before-reference).max()
         self.assertGreater(error, 15)
-        self.assertLessEqual(np.abs(after-reference).max(), 0.3*error)
+        self.assertLessEqual(np.abs(after-reference).max(), 0.1*error)
         samples, events, info = sm.plan(dirty, self.cfg)
         sm.check_events(self.rows[0][1], events, self.cfg)
         self.assertEqual(info["processing"][0]["changes"][0]["replacement"], 1590)
@@ -60,7 +102,8 @@ class Robust(unittest.TestCase):
             dirty[i][1][2] += value
         _, _, info = sm.plan(dirty, self.cfg)
         self.assertEqual(info["processing"][0]["marked"], 1)
-        self.assertEqual(info["processing"][0]["changes"][0]["replacement"], 1508)
+        hit, = info["processing"][0]["changes"]
+        self.assertEqual((hit["baseline"], hit["deviation_p"], hit["replacement"]), (1510.5, 19.5, 1510))
 
     def test_skip_three_and_density(self):
         for changes, reason in [({12: 30, 13: -30, 14: 30}, "连续"),

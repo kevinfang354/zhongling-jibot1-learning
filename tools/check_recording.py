@@ -90,11 +90,11 @@ def render(r):
     yield "轴号 | 总行程 P | 静置最大极差 P"
     for axis, (travel, noise) in enumerate(zip(r["travel_p"], r["noise_p"])):
         yield f"{axis:03d} | {travel:g} | {noise:g}"
-    yield f"疑似偏移 ≥{r['spike_p']:g} P（按点计）"
-    yield "段 | 时间 ms | 轴号 | 原值 P | 插值 P | 偏差 P"
+    yield f"疑似偏移（局部中位数窗口残差 ≥{r['spike_p']:g} P，按点计）"
+    yield "段 | 时间 ms | 轴号 | 原值 P | 基准 P | 残差 P"
     for s in r["spikes"]:
         yield (f"{s['stroke']} | {s['ms']:g} | {s['axis']:03d} | {s['raw']:g} | "
-               f"{s['interp']:.2f} | {s['deviation_p']:.2f}")
+               f"{s['baseline']:.2f} | {s['deviation_p']:.2f}")
     yield "段 | 时间 ms | 轴号 | 类型 | 峰谷幅度 P"
     for s in r["swings"]:
         yield (f"{s['stroke']} | {s['start_ms']:g}–{s['end_ms']:g} | {s['axis']:03d} | "

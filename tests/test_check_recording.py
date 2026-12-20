@@ -1,11 +1,13 @@
 """示教体检只读回归。"""
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
+import smooth_motion as sm
 from tools import check_recording as check
 
 
@@ -21,13 +23,39 @@ class CheckRecording(unittest.TestCase):
         self.assertEqual(r["longest_hold_ms"], 400)
         self.assertEqual(r["dt_ms"], dict(min=100, median=100, max=100))
 
-    def test_spike_and_time_interpolation(self):
+    def test_spike_and_irregular_time_window(self):
         rows = recording([0, 10, 20, 55, 40, 50, 60])
-        s = max(check.analyze(rows)["spikes"], key=lambda item: item["deviation_p"])
+        s, = check.analyze(rows)["spikes"]
         self.assertEqual((s["axis"], s["ms"], s["raw"], s["interp"], s["deviation_p"]),
                          (1, 300, 1555, 1530, 25))
         rows[3][0] = 350
-        self.assertEqual(check.analyze(rows, 20)["spikes"][0]["interp"], 1535)
+        s, = check.analyze(rows, 20)["spikes"]
+        self.assertEqual((s["baseline"], s["deviation_p"]), (1535, 20))
+
+    def test_short_strokes_and_shifted_edge_windows(self):
+        for size in (2, 3, 4):
+            self.assertEqual(check.analyze(recording([0, 5, 80, 160][:size]))["spikes"], [])
+        for i in (1, 2, 6, 7):
+            rows = recording([80*j for j in range(9)])
+            self.assertFalse(check.analyze(rows)["spikes"])
+            rows[i][1][1] -= 100
+            hit, = check.analyze(rows)["spikes"]
+            self.assertEqual((hit["index"], hit["deviation_p"]), (i, 100))
+
+    def test_same_candidates_even_for_skipped_stroke(self):
+        cfg = replace(sm.params_for(), robust_p=12)
+        for offsets in ([30], [30, -30, 30]):
+            rows = recording([10*i for i in range(20)])
+            for i, delta in enumerate(offsets, 8):
+                rows[i][1][1] += delta
+            rows[8][1][2] -= 40
+            rows[8][0] += 17
+            report = check.analyze(rows, cfg.robust_p)
+            detail, = sm.prepare_recording(rows, cfg)[3]
+            self.assertEqual(report["spikes"], detail["candidates"])
+            self.assertEqual(detail["marked"], len(offsets))
+            self.assertEqual(bool(detail["skipped"]), len(offsets) == 3)
+            self.assertIn("局部中位数窗口残差 ≥12 P", "\n".join(check.render(dict(report, source="synthetic"))))
 
     def test_damping_and_reversal(self):
         r = check.analyze(recording([0, 10, 40, 26, 32, 42, 52]))

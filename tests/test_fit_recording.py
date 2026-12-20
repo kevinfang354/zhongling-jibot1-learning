@@ -1,6 +1,7 @@
 """拟合导出只写临时目录，核对重读规划和原件。"""
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
+from dataclasses import replace
 import io
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import tempfile
 import unittest
 
 import smooth_motion as sm
+from tools import check_recording as check
 from tools import fit_recording as fit
 
 
@@ -83,10 +85,33 @@ class FitRecording(unittest.TestCase):
                 self.assertFalse(self.out.exists())
 
     def test_disabled_and_skipped(self):
+        data = json.loads(self.original)
+        for i, delta in enumerate([30, -30, 30], 11):
+            data["points"][i][1][2] = 1500+delta
+        self.src.write_text(json.dumps(data))
         for threshold, count in [(0, 0), (10, 3)]:
             with redirect_stdout(io.StringIO()) as buf:
                 output = self.out.with_name(f"result-{threshold}.json")
                 self.assertEqual(fit.main([str(self.src), "--out", str(output), "--robust-p",
                                            str(threshold), "--fit-p", "4" if threshold else "0"]), 0)
             self.assertIn(f"标记 {count} 点", buf.getvalue())
-            self.assertEqual(json.loads(output.read_bytes()), json.loads(self.original))
+            self.assertEqual(json.loads(output.read_bytes()), data)
+
+    def test_two_stroke_synthetic_reference(self):
+        for step in (10, 20):
+            xy = [(0, 0)]*6 + [(step*i, 0) for i in range(1, 25)] + [(24*step, 0)]*6
+            xy += [(24*step, step*i) for i in range(1, 25)] + [(24*step, 24*step)]*6
+            clean = [[130*i, [1500, 1300+x, 1300+y, 1500, 1500, 1500]] for i, (x, y) in enumerate(xy)]
+            dirty = deepcopy(clean)
+            dirty[12][1][2] += 32
+            dirty[38][1][1] += 30
+            for i, delta in enumerate([30, 8, 14, 7], 20):
+                dirty[i][1][2] += delta
+            cfg = replace(sm.params_for(), robust_p=12)
+            out, r = fit.compare(dict(synthetic=True, points=dirty), cfg, clean)
+            self.assertEqual([d["skipped"] for d in r["strokes"]], ["", ""])
+            self.assertEqual([(h["index"], h["deviation_p"]) for h in r["changes"]],
+                             [(12, 32), (20, 23.5), (38, 30)])
+            self.assertEqual(out["points"][20][1][2], 1306)
+            self.assertLess(r["reference"]["after"]["max_p"], r["reference"]["before"]["max_p"])
+            self.assertIn("阻尼回摆", [s["kind"] for s in check.analyze(dirty)["swings"]])
