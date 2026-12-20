@@ -24,7 +24,7 @@ BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
 import smooth_motion  # noqa: E402
-from jibot.config import ACCEL, RATE  # noqa: E402
+from tools.analyze_endpoint import samples, split_trace
 
 E0_DIR = BASE / "experiments" / "E0"
 STALL_MS = 170
@@ -45,15 +45,59 @@ def load_trace(path: Path) -> list[tuple[int, str, int, int | None, int | None]]
         return [(int(r["t_ms"]), str(r["kind"]), int(r["axis"]),
                  None if r.get("p") is None else int(r["p"]),
                  None if r.get("duration_ms") is None else int(r["duration_ms"])) for r in rows]
-    data = json.loads(text)
-    columns = data["columns"]
-    out = []
-    for row in data["samples"]:
-        rec = dict(zip(columns, row))
-        out.append((int(rec["elapsed_ms"]), str(rec["kind"]), int(rec["axis"]),
-                    None if rec.get("pulse") is None else int(rec["pulse"]),
-                    None if rec.get("duration_ms") is None else int(rec["duration_ms"])))
-    return out
+    motion, _, _ = split_trace(samples(json.loads(text)))
+    return motion
+
+
+def continuous(reads):
+    groups = []
+    for row in reads:
+        if not groups or row[0] - groups[-1][-1][0] > 125:
+            groups.append([])
+        groups[-1].append(row)
+    return groups
+
+
+def clean_reads(reads):
+    result = []
+    for group in continuous(reads):
+        for i, (ms, p) in enumerate(group):
+            if 0 < i < len(group)-1:
+                left, right = group[i-1][1], group[i+1][1]
+                if abs(left-right) <= STALL_P and min(abs(p-left), abs(p-right)) >= 20:
+                    p = (left+right)/2
+            result.append((ms, p))
+    return result
+
+
+def stream_fit(start, cmds, move):
+    # 所有候选滞后使用同一批连续样本，按实际两端时间计算位移。
+    pairs = []
+    for group in continuous(move):
+        for i, (ms, p) in enumerate(group):
+            for t, q in group[i+1:]:
+                if t-ms > 300:
+                    break
+                if t-ms >= 200:
+                    pairs.append((ms, t, q-p))
+                    break
+    if len(pairs) < 6:
+        return None
+    y = np.array([d for _, _, d in pairs])
+    best = None
+    for lag in range(0, 401, 10):
+        x = np.array([lane_value(start, cmds, t-lag) - lane_value(start, cmds, ms-lag)
+                      for ms, t, _ in pairs])
+        if x @ x == 0:
+            continue
+        gain = float(x @ y / (x @ x))
+        corr = float(np.corrcoef(x, y)[0, 1]) if np.std(x) and np.std(y) else 0.
+        if best is None or corr > best[0]:
+            best = corr, lag, gain, float(np.median(np.abs(y-gain*x)))
+    if best is None:
+        return None
+    _, lag, gain, resid = best
+    return resid, lag, gain
 
 
 def split_lanes(trace):
@@ -84,37 +128,47 @@ def lane_value(start: int, cmds: list[tuple[int, int, int]], ms: float) -> float
     return value
 
 
-def measure_axis(start, cmds, reads):
+def measure_axis(start, cmds, reads, *, stream=False):
     """返回单轴统计：跟踪误差、停顿、滞后、增益、终态误差、静置抖动。"""
     first = cmds[0][0]
     last = max(due + duration for due, _, duration in cmds)
     window = [(ms, p) for ms, p in reads if first <= ms <= last + 800]
     if len(window) < 8:
         return None
+    if stream:
+        window = [r for group in continuous(window) if len(group) >= 2 for r in group]
+        if len(window) < 8:
+            return None
     errs = [p - lane_value(start, cmds, ms) for ms, p in window]
     abs_err = np.abs(errs)
     move = [(ms, p) for ms, p in window if first <= ms <= last]
     # 停顿：回读在 ±1 P 内保持 ≥170 ms，而计划位置已经移动 ≥8 P。
     stalls = []
     run = []
-    for ms, p in move:
-        if run and ms - run[-1][0] > 125:
-            run = []
-        run.append((ms, p))
-        while max(x[1] for x in run) - min(x[1] for x in run) > STALL_TOL:
-            run.pop(0)
-        begin = run[0][0]
-        if len(run) >= 4 and ms - begin >= STALL_MS and abs(lane_value(start, cmds, ms)
-                                                            - lane_value(start, cmds, begin)) >= STALL_P:
-            if stalls and begin <= stalls[-1][1]:
-                stalls[-1][1] = ms
-            else:
-                stalls.append([begin, ms])
+    for group in continuous(move):
+        run = []
+        # 窗口首段静止可能是启动延迟或断读期间刚到位，不能证明中途停下。
+        for ms, p in group:
+            if stream and run and lane_value(start, cmds, ms) == lane_value(start, cmds, run[-1][0]):
+                run = []
+            if stream and abs(p - group[0][1]) <= STALL_TOL and not run and (
+                    len(group) != len(move) or any(abs(q-group[0][1]) > STALL_TOL for _, q in group)):
+                continue
+            run.append((ms, p))
+            while max(x[1] for x in run) - min(x[1] for x in run) > STALL_TOL:
+                run.pop(0)
+            begin = run[0][0]
+            if len(run) >= 4 and ms - begin >= STALL_MS and abs(lane_value(start, cmds, ms)
+                                                                - lane_value(start, cmds, begin)) >= STALL_P:
+                if stalls and begin <= stalls[-1][1]:
+                    stalls[-1][1] = ms
+                else:
+                    stalls.append([begin, ms])
     stall_ms = sum(b - a for a, b in stalls)
     stall_n = len(stalls)
     # 滞后与增益：用 ~240 ms 窗口的回读速度与计划速度做时移互相关。
-    best = None
-    for lag in range(0, 401, 10):
+    best = stream_fit(start, cmds, move) if stream else None
+    for lag in ([] if stream else range(0, 401, 10)):
         dl, dr = [], []
         for ms, p in move:
             later = [q for t, q in move if 230 <= t - ms <= 260]
@@ -163,11 +217,11 @@ def measure_axis(start, cmds, reads):
         p90=float(np.percentile(abs_err, 90)), max_err=float(abs_err.max()),
         bias=float(np.median(errs)), stalls=stalls, stall_n=stall_n, stall_ms=stall_ms,
         lag_ms=int(lag), gain=gain, residual=resid, settle=settle, noise=noise,
-        move_ms=int(last - first),
+        move_ms=(sum(g[-1][0]-g[0][0] for g in continuous(move)) if stream else int(last-first)),
     )
 
 
-def analyze(trace):
+def analyze(trace, *, stream=False):
     targets, reads = split_lanes(trace)
     axes = {}
     for axis, cmds in sorted(targets.items()):
@@ -175,8 +229,10 @@ def analyze(trace):
         if not real:
             continue
         start_reads = reads.get(axis, [])
+        if stream:
+            start_reads = clean_reads(start_reads)
         start = start_reads[0][1] if start_reads else real[0][1]
-        stats = measure_axis(start, real, start_reads)
+        stats = measure_axis(start, real, start_reads, stream=stream)
         if stats and stats["travel"] >= 10:
             stats["frames"] = len(real)
             axes[axis] = stats
@@ -276,8 +332,8 @@ def main() -> int:
     reports = []
     for path in paths:
         try:
-            axes = analyze(load_trace(path))
-        except (OSError, ValueError, KeyError) as error:
+            axes = analyze(load_trace(path), stream=path.suffix != ".jsonl")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             print(f"跳过 {path}：{error}", file=sys.stderr)
             continue
         data = recommend(axes, args.tier)
@@ -318,7 +374,7 @@ def main() -> int:
         out = Path(args.out)
         out.write_text(json.dumps(final, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         params = smooth_motion.load_params(out)
-        print(f"已写入 {out}（tier={params.tier}, 可被 smooth_motion.load_params 读取）")
+        print(f"已写入 {out}（tier={params.tier}, 可被 smooth_motion.load_params 读取）", file=sys.stderr)
     return 0
 
 

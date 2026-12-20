@@ -264,8 +264,13 @@ def main() -> int:
     parser.add_argument("--recording", default=str(BASE / "teach_recording.json"))
     parser.add_argument("--profiles", default=",".join(DEFAULT_PROFILES))
     parser.add_argument("--out", help="同时把 Markdown 结果写入该文件")
+    parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
-    recording = load_recording(Path(args.recording))
+    try:
+        recording = load_recording(Path(args.recording))
+    except (OSError, ValueError, KeyError) as error:
+        print(f"无法读取录制：{error}", file=sys.stderr)
+        return 2
     rows = []
     for spec in args.profiles.split(","):
         spec = spec.strip()
@@ -278,13 +283,13 @@ def main() -> int:
     if not rows:
         print("没有可对比的方案", file=sys.stderr)
         return 2
-    text = render(rows)
+    text = json.dumps(rows, ensure_ascii=False) if args.json else render(rows)
     print(text)
     if args.out:
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text, encoding="utf-8")
-        print(f"已写入 {out}")
+        print(f"已写入 {out}", file=sys.stderr)
     return 0
 
 
