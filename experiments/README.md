@@ -100,7 +100,7 @@ with record_run(experiment, ipv_reply, settings, points, tags) as tap:
 
 ## E4 静态采集
 
-上机前可先跑 `python tools/rehearse_e4.py` 离线预演（不连设备）。重跑用 `--out` 指定独立空目录。
+上机前可先跑 `python tools/rehearse_e4.py` 做[六姿态离线演练](../tools/rehearse_e4.py)。假链路和合成图仅用于检查流程，不得混入正式记录。重跑用 `--out` 指定独立空目录。
 
 仅现场预检通过后执行 `python tools/collect_e4.py --port COM13 --pose <姿态号> --power <供电工况> --batch <批号> --condition <工况号>`。逐项输入“确认”。事先启动独立侧视记录，对齐屏幕 UTC 和单调时钟标记。每个时点交错读 001–003 各三次，同轴回包后至少等 100 ms，000/004/005 各一次。recording.json 保存查询时点和轴序。串口关闭后如实回答是否急停、全程安全是否通过，未知留空即不采纳。
 
@@ -126,4 +126,9 @@ with record_run(experiment, ipv_reply, settings, points, tags) as tap:
 
 运行 `python tools/rehearse.py --out <空目录>`，默认 logs/rehearsal/。重跑另选空目录，核对 report.json。仅 002 合成网格，参数和读数均为接口测试常量。计划包带 synthetic 标记，不能直接交预检。E5 只读取原预注册测试的固定合成夹具，不读写现场规则或冻结候选。临时论文表仅复用排版，正式导出仍拒绝合成运行。
 
-运行 [离线审计](../tools/audit_offline.py) 检查导入副作用和帧字面量，逐项复核[审核记录](../docs/reviews/离线审计.md)中的失败。
+## 离线复核
+
+- 重建论文表后运行 [check_docs.py](../tools/check_docs.py)。检查仅在临时目录重算，不覆盖实验目录。E1–E6 无归档且无表时列为未比对。
+- 用 [bench_motion.py](../tools/bench_motion.py) 比较同一录制的规划，用 [tune_motion.py](../tools/tune_motion.py) 复查运动窗口，用 [analyze_endpoint.py](../tools/analyze_endpoint.py) 复核补发前后读数。参见[参数手册](../docs/参数手册.md#终点补发逐轴覆盖)。
+- [候选随机回归](../firmware/harness/test_fuzz.py)只在 MinGW 虚拟总线运行，见[注入范围与结果](../docs/reviews/002_实验固件_候选修复.md#随机属性测试)。
+- 运行 [离线审计](../tools/audit_offline.py) 检查导入副作用和帧字面量，逐项复核[审核记录](../docs/reviews/离线审计.md)中的失败。
