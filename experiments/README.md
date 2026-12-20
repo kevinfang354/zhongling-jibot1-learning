@@ -143,3 +143,12 @@ python tools/analyze_stream_trace.py --trace "logs/e3_gate_full_*_p*.json" --nom
 只读本地 JSON。可重复指定 `--trace` 文件、通配符或只放轨迹的目录。原始对象含 `columns/samples`，包装对象可含 `trace/group/pair`。`--manifest` 与 `--index` 等价，接受如 `[{"file":"a.json","group":"baseline","pair":1}]` 的清单，路径相对清单文件。仅给清单时按清单取样。一次只分析同工况、同名义终点的一个批次，另查未列入清单的失败记录。省略输出目录则只打印，指定时在 logs/ 或临时目录新建 report.md、runs.csv 和 summary.json，拒绝覆盖。
 
 每轮六轴各三读，以首轮之后的目标划分补发轮次，逐轴记录目标与时刻。仅按完整配对统计最终中位减名义，缺读、中止和缺配对单列。沿用配对重抽和符号检验，超差、三读不稳、时间戳重叠保留供诊断。无 Recorder 单次合同、疑停与视觉复核，不能代替正式 E3。
+
+## 录制与偏置表覆盖
+
+```powershell
+python tools/audit_bias_route.py logs/e3_route_full_coverage.json --table logs/r11/combined_bias_table_all.json --plan --out logs/r13/route
+python tools/audit_bias_route.py --table logs/r11/combined_bias_table_all.json --json
+```
+
+省略录制时只读仓库示教文件。可重复传入不含重复轴的 `--table`，默认只审计，`--plan` 加做离线规划，可用 `--tier`、`--bias-gate-p` 比较。逐 P 调用反解，列出正反向可解的连续区间，保留内部缺口。余量按原始点、清理路点与 S 曲线并集对表范围计算。建议在并集范围内保留最长连续双向可解整数区间，等长取低端，空交集无收边方案。实际规划仅对未门控的运动块按方向反解，以计划报告为准。越界轴可能回退名义指令，安全检查拒绝计划时返回非零。工具不写回录制，收边后仍须另核净空和限位。
