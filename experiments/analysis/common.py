@@ -1,10 +1,11 @@
 """单批只读分析。所有目录均入账，异常永远不能贡献有效样本。"""
 import csv
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import re
 import json
-from math import isfinite, comb
+from math import comb
+from sys import float_info
 from pathlib import Path
 from statistics import median
 
@@ -23,7 +24,7 @@ def require(condition, reason):
 
 
 def number(x):
-    require(type(x) in (int, float) and isfinite(x), "缺少有限数值")
+    require(type(x) in (int, float) and -float_info.max <= x <= float_info.max, "缺少有限数值")
     return x
 
 
@@ -37,27 +38,52 @@ def flags(data, *keys):
         require(data.get(k) is True, f"{k} 未通过或缺失")
 
 
+def _observations(xs):
+    if isinstance(xs, np.ndarray):
+        require(xs.ndim == 1, "观测须为一维序列")
+        xs = xs.tolist()
+    require(isinstance(xs, (list, tuple)), "观测须为数值序列")
+    return [number(x.item() if isinstance(x, (np.integer, np.floating)) else x) for x in xs]
+
+
 def describe(xs):
+    xs = _observations(xs)
     if not xs:
         return "无有效观测"
-    q1, mid, q3 = np.percentile(xs, [25, 50, 75])
-    sd = f"{np.std(xs, ddof=1):.3g}" if len(xs) > 1 else "不可估"
-    return f"均值 {np.mean(xs):.3g} ± SD {sd}，中位 {mid:g} [Q1 {q1:g}, Q3 {q3:g}]"
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            q1, mid, q3 = np.percentile(xs, [25, 50, 75])
+            mean = np.mean(xs)
+            sd = f"{np.std(xs, ddof=1):.3g}" if len(xs) > 1 else "不可估"
+    except FloatingPointError as exc:
+        raise ValueError("描述统计溢出") from exc
+    return f"均值 {mean:.3g} ± SD {sd}，中位 {mid:g} [Q1 {q1:g}, Q3 {q3:g}]"
 
 
 def paired_stats(diff):
+    diff = _observations(diff)
+    require(diff, "配对差须为非空数值序列")
     rng = np.random.default_rng(SEED)
-    samples = rng.choice(diff, size=(BOOTSTRAPS, len(diff)))
-    lo, hi = np.percentile(np.median(samples, axis=1), [2.5, 97.5])
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            mean = float(np.mean(diff))
+            sd = float(np.std(diff, ddof=1)) if len(diff) > 1 else None
+            mid = float(np.median(diff))
+            samples = rng.choice(diff, size=(BOOTSTRAPS, len(diff)))
+            lo, hi = np.percentile(np.median(samples, axis=1), [2.5, 97.5])
+    except FloatingPointError as exc:
+        raise ValueError("配对统计溢出") from exc
     pos, neg = sum(d > 0 for d in diff), sum(d < 0 for d in diff)
     n = pos + neg
     p = min(1, 2 * sum(comb(n, i) for i in range(min(pos, neg)+1)) / 2**n)
-    return dict(mean=float(np.mean(diff)), sd=float(np.std(diff, ddof=1)) if len(diff) > 1 else None,
-                median=float(np.median(diff)), ci95=[float(lo), float(hi)], p=p, nonzero=n)
+    return dict(mean=mean, sd=sd, median=mid, ci95=[float(lo), float(hi)], p=p, nonzero=n)
 
 
 def paired_effect(diff):
-    result = paired_stats(diff)
+    return format_effect(diff, paired_stats(diff))
+
+
+def format_effect(diff, result):
     lo, hi = result["ci95"]
     p, n = result["p"], result["nonzero"]
     return (f"{describe(diff)}，配对中位差 95% bootstrap CI [{lo:g}, {hi:g}]，"
@@ -88,7 +114,7 @@ def load(folder, exp):
     flags(summary, "safety_ok")
     require(meta["dirty"] is False and all(meta[k] for k in
             ("commit", "settings", "recording_sha256", "started_at", "ipv")), "版本或设置不可核查")
-    require(datetime.fromisoformat(meta["started_at"]).utcoffset().total_seconds() == 0
+    require(datetime.fromisoformat(meta["started_at"]).utcoffset() == timedelta(0)
             and re.fullmatch("[a-f0-9]{64}", meta["recording_sha256"]), "时间或轨迹摘要无效")
     tags = meta["tags"]
     require(isinstance(tags, dict) and tags["batch"] and tags["condition"], "缺批次或工况")
@@ -106,7 +132,7 @@ def load(folder, exp):
             if e["kind"] == "packet":
                 require(e["frame"], "缺原始帧")
             else:
-                require(e["axis"] in range(6), "轴号错误")
+                require(type(e["axis"]) is int and e["axis"] in range(6), "轴号错误")
                 if e["p"] is not None or exp != "E2" or e["kind"] != "read":
                     pulse(e["p"])
     return Run(meta, tags, summary, one("vision.json"), commands, reads)
@@ -129,14 +155,16 @@ def endpoint(r):
 
 
 def same(rows, *keys):
+    require(rows, "无可核对观测")
     for key in keys:
-        require(all(row[key] == rows[0][key] for row in rows), f"{key} 混批或未匹配")
+        require(all(key in row and row[key] == rows[0][key] for row in rows), f"{key} 混批或未匹配")
 
 
 def pairs(rows, groups, n):
     buckets = {}
     for row in rows:
-        group, key = row["group"], row["pair"]
+        group, key = row.get("group"), row.get("pair")
+        require(type(key) in (str, int) and str(key).strip(), "配对号无效")
         bucket = buckets.setdefault(key, {})
         require(key and group in groups and group not in bucket, "分组错误或重复配对")
         bucket[group] = row
@@ -204,12 +232,13 @@ def analyze(exp, name, measure, evaluate, base=BASE, draw=None, *, out=None):
 
 
 def compare(rows, groups, n, primary):
+    require(rows and len(groups) >= 2 and n > 0, "缺少配对观测或组别")
     same(rows, "condition", "track", "nominal", "stall_rule")
     blocks = pairs(rows, groups, n)
     before, after = groups[:2]
 
     def change(key):
-        return [abs(b[after][key])-abs(b[before][key]) for b in blocks]
+        return [abs(number(b[after].get(key)))-abs(number(b[before].get(key))) for b in blocks]
 
     differences = change(primary)
     checks = [f"err{j}_p" for j in range(6)] + ["stall_ms"]

@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 import json
 import math
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -82,7 +83,7 @@ class SmoothParams:
             axis_bias.validate(self.bias_table)
         for key in ("robust_p", "fit_p", "bias_gate_p"):
             value = getattr(self, key)
-            if type(value) not in (int, float) or not 0 <= value < math.inf:
+            if not _nonnegative(value):
                 raise ValueError(f"平滑参数 {key} 须为有限非负数")
 
 
@@ -91,7 +92,7 @@ AXIS_FIX_DEFAULTS = {"001": {"fix_overdrive": 2.0}}
 
 
 def params_for(tier: str = "standard") -> SmoothParams:
-    if tier not in TIERS:
+    if not isinstance(tier, str) or tier not in TIERS:
         raise ValueError(f"未知平滑参数档：{tier}")
     t = TIERS[tier]
     fix = {"standard": (4.0, 1.0, 2), "degraded": (5.0, 1.0, 3), "fragile": (6.0, 1.0, 3)}[t.name]
@@ -113,8 +114,8 @@ def params_for(tier: str = "standard") -> SmoothParams:
     )
 
 
-def _as_list(value) -> list[float]:
-    return [float(x) for x in value]
+def _nonnegative(value):
+    return type(value) in (int, float) and 0 <= value <= sys.float_info.max
 
 
 FIX_AXES = (0, 1, 2, 4)
@@ -125,7 +126,7 @@ def _validate_fix(values):
     if not isinstance(values, dict) or values.keys() - set(FIX_KEYS):
         raise ValueError("终点补发字段无效")
     for key, value in values.items():
-        if (type(value) not in (int, float) or not math.isfinite(value) or value < 0
+        if (not _nonnegative(value)
                 or (key == "fix_rounds" and type(value) is not int)):
             raise ValueError(f"补发参数 {key} 须为有限非负数，轮数须为整数")
 
@@ -136,11 +137,11 @@ def load_params(path: Path | str | None = None, tier: str | None = None) -> Smoo
     path = Path(path) if path else None
     if path is not None and path.is_file():
         raw = path.read_text(encoding="utf-8")
-        saved = json.loads(raw)
+        saved = json.loads(raw, object_pairs_hook=axis_bias.unique)
         if not isinstance(saved, dict):
             raise ValueError("平滑参数文件须为 JSON 对象")
-        if "bias_table" in saved:
-            saved = json.loads(raw, object_pairs_hook=axis_bias.unique)
+        if "tier" in saved and (not isinstance(saved["tier"], str) or saved["tier"] not in TIERS):
+            raise ValueError("平滑参数 tier 无效")
     overrides = saved.get("fix_by_axis", {})
     if not isinstance(overrides, dict) or overrides.keys() - {f"{a:03d}" for a in FIX_AXES}:
         raise ValueError("终点补发仅支持 000、001、002、004")
@@ -156,24 +157,26 @@ def load_params(path: Path | str | None = None, tier: str | None = None) -> Smoo
                                 else axis_bias.validate(table))
     if "bias_gate_p" in saved:
         value = saved["bias_gate_p"]
-        if type(value) not in (int, float) or not 0 <= value < math.inf:
+        if not _nonnegative(value):
             raise ValueError("平滑参数 bias_gate_p 须为有限非负数")
         fields["bias_gate_p"] = float(value)
     for key in ("v", "a", "j", "deadband"):
         if key in saved:
-            values = _as_list(saved[key])
-            if len(values) != AXES or any(not math.isfinite(x) or x < 0 for x in values):
+            values = saved[key]
+            if not isinstance(values, list) or len(values) != AXES or not all(map(_nonnegative, values)):
                 raise ValueError(f"平滑参数 {key} 须为 6 个非负数")
             fields[key] = np.asarray(values, float)
-    for key in ("filter_p", "dv_max", "min_stroke_p", "fix_tol_p", "fix_overdrive", "fix_max_p"):
+    for key in ("filter_p", "dv_max", "min_stroke_p", "path_smooth_p", "fix_tol_p", "fix_overdrive", "fix_max_p"):
         if key in saved:
+            if not _nonnegative(saved[key]):
+                raise ValueError(f"平滑参数 {key} 须为有限非负数")
             fields[key] = float(saved[key])
     for key in ("chunk_min_ms", "chunk_max_ms", "guard_ms", "late_abort_ms",
                 "hold_merge_ms", "edge_hold_ms", "fix_rounds"):
         if key in saved:
-            fields[key] = int(saved[key])
-    if "path_smooth_p" in saved:
-        fields["path_smooth_p"] = float(saved["path_smooth_p"])
+            if type(saved[key]) is not int or not _nonnegative(saved[key]):
+                raise ValueError(f"平滑参数 {key} 须为非负整数")
+            fields[key] = saved[key]
     if "tier" in saved and tier is None:
         fields["tier"] = str(saved["tier"])
     merged = {}

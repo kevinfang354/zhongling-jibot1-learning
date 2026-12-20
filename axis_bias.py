@@ -20,7 +20,8 @@ def validate(table):
         if not (isinstance(x, list) and len(x) >= 2
                 and all(type(p) is int and 500 <= p <= 2500 for p in x)
                 and all(a < b for a, b in zip(x, x[1:]))
-                and curve.get("range") == [x[0], x[-1]]):
+                and curve.get("range") == [x[0], x[-1]]
+                and all(type(p) is int for p in curve["range"])):
             raise ValueError(f"{key} 偏置表须有严格递增的脉冲及对应覆盖区间")
         for name in ("bias_pos", "bias_neg"):
             bias = curve.get(name)

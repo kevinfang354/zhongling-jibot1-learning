@@ -46,6 +46,8 @@ class Trace(unittest.TestCase):
             self.assertFalse(st.analyze(dict(data, samples=rows), GOAL)["completed"])
         self.assertEqual(st.analyze(dict(trace=data, bad=True), GOAL)["status"], "中止")
         self.assertFalse(st.analyze(dict(data, truncated=True), GOAL)["completed"])
+        with self.assertRaises(ValueError):
+            st.analyze(dict(data, aborted=0), GOAL)
         data["samples"][-1][3] = None
         self.assertIsNone(st.analyze(data, GOAL)["axes"]["005"]["median"])
 

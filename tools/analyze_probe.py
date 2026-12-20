@@ -1,7 +1,7 @@
 """只读复核 E1 单批，导出各轴两遍中位曲线与线性拟合诊断。"""
 import argparse
 import csv
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import math
 from pathlib import Path
@@ -39,8 +39,11 @@ def from_csv(path):
     with path.open(encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
         require(reader.fieldnames and len(set(reader.fieldnames)) == len(reader.fieldnames), "CSV 表头为空或重复")
+        required = {"run_id", "batch", "condition", "commit", "started", "status", "axis",
+                    "direction", "sweep", "target_p", "start_p", "measured_p", "bias_p", "span_p"}
+        require(required <= set(reader.fieldnames), "CSV 缺少 E1 必需列")
         for row in reader:
-            require(row["status"] == "有效" and None not in row, "CSV 含无效运行或多余字段")
+            require(row["status"] == "有效" and None not in row and None not in row.values(), "CSV 含无效运行、缺失或多余字段")
             for name in ("axis", "direction", "sweep", "target_p", "start_p", "measured_p", "bias_p", "span_p"):
                 row[name] = int(row[name])
             p, start, measured = map(common.pulse, (row["target_p"], row["start_p"], row["measured_p"]))
@@ -48,7 +51,7 @@ def from_csv(path):
                     and row["sweep"] in e1.SWEEPS and (p-start)*row["direction"] > 0
                     and measured-p == row["bias_p"] and 0 <= row["span_p"] <= e1.STABLE_P,
                     "CSV 轴、方向、起点、偏置或极差不符")
-            require(datetime.fromisoformat(row["started"]).utcoffset().total_seconds() == 0,
+            require(datetime.fromisoformat(row["started"]).utcoffset() == timedelta(0),
                     "CSV 起始时刻须为 UTC")
             row["synthetic"] = None  # 原表没有此列，不能据此证明实测来源。
             rows.append(row)
@@ -61,6 +64,10 @@ def summarize(rows):
             "缺运行编号、批次、工况或版本")
     require(len({r["run_id"] for r in rows}) == len(rows), "重复运行编号")
     common.same(rows, "batch", "commit", "synthetic")
+    # 统一 UTC 表示，避免带不同小数精度的时间字符串按字典序错排。
+    for row in rows:
+        row["started"] = datetime.fromisoformat(row["started"]).isoformat(timespec="microseconds")
+    require(len({(r["axis"], r["started"]) for r in rows}) == len(rows), "同轴起始时刻重复")
     ok, detail = e1.evaluate(rows)
     require(ok, detail)
     axes, summary, fits = {}, [], {}

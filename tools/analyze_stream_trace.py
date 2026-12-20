@@ -35,6 +35,9 @@ def analyze(data, nominal, *, name="", meta=None):
     require(isinstance(data, dict), "轨迹须为 JSON 对象")
     trace = data.get("trace", data)
     rows = samples(trace)
+    for obj in (data, trace, meta or {}):
+        for flag in ("bad", "aborted", "estop", "truncated", "complete"):
+            require(flag not in obj or type(obj[flag]) is bool, f"{flag} 须为布尔值")
     tags = {}
     for key in ("group", "pair", "seq", "tier", "condition", "track", "batch"):
         tags[key] = data.get(key)
@@ -113,8 +116,9 @@ def summarize(runs):
         for key in matched[0]["axes"]:
             x, y = ([buckets[k][g]["axes"][key]["residual"] for k in ordered] for g in GROUPS)
             delta = [abs(b)-abs(a) for a, b in zip(x, y)]
+            stats = common.paired_stats(delta)
             axes[key] = dict(median=[median(x), median(y)], absolute=[median(list(map(abs, z))) for z in (x, y)],
-                             delta=delta, effect=common.paired_effect(delta), stats=common.paired_stats(delta))
+                             delta=delta, effect=common.format_effect(delta, stats), stats=stats)
         pairs = ordered
     return dict(scope=SCOPE, order=GROUPS, pairs=pairs, unpaired=unpaired, axes=axes,
                 timing_failures=sum(not r["timing_ok"] for r in runs), runs=runs)

@@ -35,6 +35,7 @@ def plan(args):
     require(500 <= args.low < grid[0] and grid[-1] < args.high <= 2500,
             "脉冲须在 500–2500 P，low、high 须严格位于网格两侧")
     require(200 <= args.duration_ms <= 9999, "单步时长须为 200–9999 ms")
+    require(args.axis != 0 or args.duration_ms >= 300, "000 单步时长不得短于 300 ms")
     require(args.batch.strip() and args.condition.strip(), "批号和工况不得为空")
     rows = []
     for sweep in e1.SWEEPS:
