@@ -67,7 +67,7 @@ class SmoothParams:
     path_smooth_p: float = 10.0
     edge_hold_ms: int = EDGE_HOLD_MS
     fix_tol_p: float = 4.0        # 终点回读误差超过此值才闭环补发
-    fix_overdrive: float = 1.0    # 补发超调系数：目标 = target + error×系数，克服低速走不到位
+    fix_overdrive: float = 1.0    # 补发超调系数：目标 = target + error×系数；001 肩档位默认 2.0
     fix_max_p: float = 45.0       # 单轴误差超过此值不自动补发，只报告超限
     fix_rounds: int = 2           # 最多补发并复核几轮
     fix_by_axis: dict = field(default_factory=dict)
@@ -79,6 +79,10 @@ class SmoothParams:
             value = getattr(self, key)
             if type(value) not in (int, float) or not 0 <= value < math.inf:
                 raise ValueError(f"平滑参数 {key} 须为有限非负数")
+
+
+# 2026-12-20 真机调参：肩 001 启动死区约 30–35 P，超调 1.0 不动、2.0 稳定到位
+AXIS_FIX_DEFAULTS = {"001": {"fix_overdrive": 2.0}}
 
 
 def params_for(tier: str = "standard") -> SmoothParams:
@@ -100,6 +104,7 @@ def params_for(tier: str = "standard") -> SmoothParams:
         late_abort_ms=int(t.late_abort_ms),
         path_smooth_p=10.0 * float(t.filter_scale),
         fix_tol_p=fix[0], fix_overdrive=fix[1], fix_rounds=fix[2],
+        fix_by_axis={axis: dict(values) for axis, values in AXIS_FIX_DEFAULTS.items()},
     )
 
 
@@ -154,7 +159,13 @@ def load_params(path: Path | str | None = None, tier: str | None = None) -> Smoo
         fields["path_smooth_p"] = float(saved["path_smooth_p"])
     if "tier" in saved and tier is None:
         fields["tier"] = str(saved["tier"])
-    params = replace(base, fix_by_axis=overrides, **fields)
+    merged = {}
+    for axis in sorted(set(base.fix_by_axis) | set(overrides)):
+        values = {k: v for k, v in base.fix_by_axis.get(axis, {}).items() if k not in fields}
+        values.update(overrides.get(axis, {}))
+        if values:
+            merged[axis] = values
+    params = replace(base, fix_by_axis=merged, **fields)
     if any(params.v <= 0) or any(params.a <= 0) or any(params.j <= 0):
         raise ValueError("速度、加速度、加加速度上限须为正")
     if params.chunk_min_ms < 20 or params.chunk_max_ms < params.chunk_min_ms:

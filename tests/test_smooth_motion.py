@@ -249,7 +249,10 @@ class PlanTests(unittest.TestCase):
         axes = {a: (p, d) for a, p, d in fix}
         self.assertEqual(set(axes), {0, 1, 2, 4})        # 003 腕、005 夹爪不自动补发
         self.assertEqual(axes[0][0], 1505)                # 反向超调：target + error
-        self.assertEqual(axes[1][0], 2216)
+        self.assertEqual(axes[1][0], 2232)                # 001 肩档位默认超调 2.0：2200 + 16×2
+        self.assertEqual(sm.params_for("standard").fix_by_axis, {"001": {"fix_overdrive": 2.0}})
+        for tier in sm.TIERS:
+            self.assertEqual(sm.params_for(tier).fix_by_axis, {"001": {"fix_overdrive": 2.0}})
         self.assertEqual(axes[2][0], 1573)
         self.assertEqual(axes[4][0], 1495)
         for axis, (_, duration) in axes.items():
@@ -277,6 +280,14 @@ class PlanTests(unittest.TestCase):
             self.assertIsNone(sm.endpoint_fix(measured, target, cfg, round_index=3))
             measured[1] = 1479
             self.assertIsNone(sm.endpoint_fix(measured, target, cfg))
+            # 逐轴缺项继承档位默认（001 超调 2.0）或文件顶层标量，显式逐轴值优先
+            only_shoulder = [1500, 1484, 1500, 1500, 1500, 1500]
+            path.write_text(json.dumps(dict(fix_by_axis={"001": {"fix_rounds": 3}})))
+            self.assertEqual(sm.endpoint_fix(only_shoulder, target, sm.params_dict(sm.load_params(path))), [(1, 1532, 192)])
+            path.write_text(json.dumps(dict(fix_overdrive=1.5)))
+            self.assertEqual(sm.endpoint_fix(only_shoulder, target, sm.params_dict(sm.load_params(path))), [(1, 1524, 192)])
+            path.write_text(json.dumps(dict(fix_overdrive=1.5, fix_by_axis={"001": {"fix_overdrive": 2.5}})))
+            self.assertEqual(sm.endpoint_fix(only_shoulder, target, sm.params_dict(sm.load_params(path))), [(1, 1540, 192)])
             for bad in [{"003": {}}, {"005": {}}, {"001": {"fix_rounds": 0.5}},
                         {"001": {"fix_max_p": float("nan")}}, {"001": {"typo": 1}},
                         {"001": {"fix_overdrive": -1}}, {"001": None}]:
