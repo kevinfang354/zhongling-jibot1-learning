@@ -69,7 +69,9 @@ def plans(d, b):
             require(info[k] == read_json(b/f"live_smooth_{g}.json")["live"][k], g+" "+k)
             if k != "params":
                 require(info[k] == plan["checks"][g][k], "计划摘要 "+k)
-    require(read_json(d/"run_plan.json") == schedule(), "计划与种子不符")
+    expected = schedule()
+    require(read_json(d/"run_plan.json") == expected and plan["blocks"] ==
+            [[r["order"] for r in expected[i:i+8:2]] for i in range(0,48,8)], "计划与种子不符")
     return ref, events, lives
 
 
@@ -156,6 +158,8 @@ def check_run(row, r, info, events):
     require(t0 < t1 and (t2-t1).total_seconds() >= 9.95 and t2 <= STAMP(row["time"]), "静置时序")
     after = hist[1]["pose"]
     require(hist[0]["pose"] == row["before"] and hist[2]["pose"] == row["pre"]
+            and hist[1]["metrics"] == prep["metrics_after_reset"]
+            and hist[2]["metrics"] == prep["metrics_pre_trigger"]
             and prep["stable"] == row["stable"] == (max(abs(a-b) for a,b in zip(after, row["pre"])) <= 1),
             "准备与 stdout 冲突")
     moves, log = current_log(r["log"], t0, STAMP(r["time"]))
@@ -175,7 +179,8 @@ def check_run(row, r, info, events):
         row.update(stop=stop[0], platform_meta=meta, clean=False)
         return
     parsed = old.stream.analyze({k:v for k,v in r.items() if k != "group"}, START)
-    require(parsed["completed"] and parsed["within"] and parsed["three_reads"] and not parsed["fixes"],
+    require(parsed["completed"] and parsed["within"] and parsed["three_reads"] and not parsed["fixes"]
+            and not r.get("aborted_early") and not any("已停止复现" in x["text"] for x in log),
             f"{n} 轨迹异常 {parsed['issues']}")
     aligned = old.timing.align(r, events, row["file"])
     start, late, warnings = old.log_metrics(log)
@@ -192,6 +197,7 @@ def check_run(row, r, info, events):
     guard = [x["text"] for x in log if x["text"].startswith("复现终点 · ")]
     meta = hold_guard.metrics(START, [[v+e for v,e in zip(START,start)]])
     row.update(start=start, platform_meta=meta, end=end, spans=spans, stage=stage, late_ms=late,
+               endpoint_median_meta=hold_guard.metrics(START,[r["final_pulses"]]),
                short_ms=max([0]+[-x["margin"] for x in aligned if "margin" in x]),
                drift=[x-y for x,y in zip(start[1:3], row["pre_meta"]["dp"])],
                hold=guard, warnings=warnings, clean=not warnings and not meta["reason"])

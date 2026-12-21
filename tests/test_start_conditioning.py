@@ -5,6 +5,32 @@ import tempfile
 import unittest
 
 from tools import analyze_start_conditioning as sc
+from tools import model_start_conditioning as model
+
+
+class ModelTests(unittest.TestCase):
+    def test_manual_branch(self):
+        self.assertEqual(model.policy(1999,2003,2), ("band",None))
+        self.assertEqual(model.policy(1999,1994,0), ("correct",2004))
+        self.assertEqual(model.policy(1999,2009,1), ("correct",1989))
+        self.assertEqual(model.policy(1999,2009,2), ("limit",None))
+        self.assertEqual(model.policy(1999,1800,0), ("correct",2079))
+
+    def test_memory(self):
+        a,b = [model.toy(6,8,0,x) for x in (1982,2007)]
+        self.assertNotEqual(a["readings"], b["readings"])
+        self.assertEqual(b["stop"], "limit")
+        self.assertEqual(len(b["corrections"]), 2)
+
+    def test_no_leak(self):
+        rows = [dict(seq=i,block=i//6,before_meta=dict(dp=[1,2,3]),pre_meta=dict(dp=[i,i,0]))
+                for i in range(12)]
+        for p in model.predict(rows):
+            self.assertTrue(all(i//6 != p["block"] for i in p["train_seq"]))
+
+    def test_unanchored_chain(self):
+        with self.assertRaises(ValueError):
+            model.inspect_moves(dict(moves=[]))
 
 
 class AuditTests(unittest.TestCase):
