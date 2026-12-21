@@ -4,12 +4,8 @@ import math
 from pathlib import Path
 import sys
 import tempfile
-import threading
 import unittest
 from unittest.mock import Mock, patch
-import urllib.error
-import urllib.request
-from http.server import ThreadingHTTPServer
 
 import numpy as np
 
@@ -21,6 +17,7 @@ import hold_guard  # noqa: E402
 from jibot import playback  # noqa: E402
 import smooth_motion as sm  # noqa: E402
 import twin_server  # noqa: E402
+from memory_http import request
 from test_native_replay import example  # noqa: E402
 from test_twin_teach import make_bridge  # noqa: E402
 
@@ -455,28 +452,17 @@ class RouteTests(unittest.TestCase):
         cls.old_state, cls.old_bridge = twin_server.Handler.state, twin_server.Handler.bridge
         twin_server.Handler.state = cls.state
         twin_server.Handler.bridge = cls.bridge
-        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), twin_server.Handler)
-        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.thread.start()
-        cls.base = f"http://127.0.0.1:{cls.server.server_port}"
 
     @classmethod
     def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
         twin_server.Handler.state, twin_server.Handler.bridge = cls.old_state, cls.old_bridge
 
     def setUp(self):
         self.bridge.submit.reset_mock()
 
     def post(self, path, payload):
-        request = urllib.request.Request(self.base + path, data=json.dumps(payload).encode("utf-8"),
-                                         headers={"Content-Type": "application/json"}, method="POST")
-        try:
-            with urllib.request.urlopen(request) as resp:
-                return resp.status, json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as error:
-            return error.code, json.loads(error.read().decode("utf-8"))
+        with request(path, payload) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
 
     def test_stream_route_requires_confirmation_and_submits_tier(self):
         status, body = self.post("/api/teach/stream", {"tier": "standard"})
@@ -495,15 +481,15 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.bridge.submit.call_args.kwargs["tier"], "standard")
 
     def test_smooth_preview_and_state(self):
-        with urllib.request.urlopen(self.base + "/api/smooth?tier=degraded") as resp:
+        with request("/api/smooth?tier=degraded") as resp:
+            self.assertEqual(resp.status, 200)
             info = json.loads(resp.read().decode("utf-8"))
         self.assertTrue(info["ok"])
         self.assertEqual(info["profile"], "stream")
         self.assertEqual(info["tier"], "degraded")
         self.assertGreater(info["duration_ms"], 0)
-        with self.assertRaises(urllib.error.HTTPError) as ctx:
-            urllib.request.urlopen(self.base + "/api/smooth?tier=bogus")
-        self.assertEqual(ctx.exception.code, 400)
+        with request("/api/smooth?tier=bogus") as resp:
+            self.assertEqual(resp.status, 400)
         snap = self.state.snapshot()
         self.assertTrue(snap["stream_profile"])
         self.assertFalse(snap["stream_active"])

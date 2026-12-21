@@ -1,13 +1,11 @@
 """实验·报告页签：只读快照与静态资源挂载。"""
 import json
 from pathlib import Path
-import threading
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
-import urllib.request
-from http.server import ThreadingHTTPServer
 
+from memory_http import request
 import twin_report
 import twin_server
 
@@ -132,25 +130,13 @@ class RealRepository(unittest.TestCase):
 
 
 class ReportRoute(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), twin_server.Handler)
-        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.thread.start()
-        cls.base = f"http://127.0.0.1:{cls.server.server_port}"
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
-
     def test_api_report_returns_snapshot(self):
         payload = {"notice": "只读", "generated_at": "2026-01-01T00:00:00+00:00",
                    "commit": "abc1234", "dirty": False, "tables": [], "figures": [],
                    "runs": [], "paper_tables": [], "documents": [],
                    "summary": dict(tables=0, figures=0, runs=0, valid_runs=0, paper_tables=0)}
         with patch.object(twin_server.twin_report, "snapshot", return_value=payload) as snap:
-            with urllib.request.urlopen(self.base + "/api/report") as resp:
+            with request("/api/report") as resp:
                 self.assertEqual(resp.status, 200)
                 self.assertEqual(resp.headers["Content-Type"], "application/json; charset=utf-8")
                 self.assertEqual(resp.headers["Cache-Control"], "no-store")
@@ -161,7 +147,7 @@ class ReportRoute(unittest.TestCase):
         for name, needle in [("/report.js", "/api/report"), ("/report.css", "#reportWorkspace"),
                              ("/", 'id="reportTab"'), ("/", 'id="reportWorkspace"')]:
             with self.subTest(name=name):
-                with urllib.request.urlopen(self.base + name) as resp:
+                with request(name) as resp:
                     self.assertEqual(resp.status, 200)
                     text = resp.read().decode("utf-8")
                 self.assertIn(needle, text)
