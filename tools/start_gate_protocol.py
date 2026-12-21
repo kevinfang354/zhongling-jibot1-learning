@@ -103,6 +103,7 @@ class Credential:
     seq: int
     reset_count: int
     pose: tuple
+    independent: tuple
     issued_ms: int
     expires_ms: int
     revision: int
@@ -159,8 +160,6 @@ def check_frame(e, last):
     require(integer(e["sync_ms"], max(last+1, t-FRESH), t), "sync_time")
     for key in ("clearance_ok", "path_ok"):
         require(type(e[key]) is bool, key)
-        if not e[key]:
-            raise Rejection(key+"_failed", status="aborted_protection")
     require(all(abs(a-b) <= 1 for a,b in zip(e["pose"], e["independent"])), "measurement_conflict")
 
 
@@ -184,6 +183,8 @@ class Gate:
         self._index = self._attempts = 0
         self._rest = []
         self._start = []
+        self._rest_independent = []
+        self._start_independent = []
 
     @property
     def journal(self):
@@ -246,14 +247,17 @@ class Gate:
 
     def _accept(self, e):
         kind = e["kind"]
+        seq = len(self._records)+1
+        if kind == "step" and integer(e.get("seq")) and e["seq"] == seq:
+            self._prepared = True  # retain evidence even when the step fails validation
         if kind in INTERRUPTS:
             raise Rejection(kind, status="not_started" if kind == "wait" else "aborted_protection")
         if kind == "commit" and e.get("hold") == "alert":
             raise Rejection("hold_alert", status="aborted_protection")
+        for key in ("clearance_ok", "path_ok"):
+            if e.get(key) is False:
+                raise Rejection(key+"_failed", status="aborted_protection")
         require(kind in FIELDS, "unknown_event")
-        seq = len(self._records)+1
-        if kind == "step" and integer(e.get("seq")) and e["seq"] == seq:
-            self._prepared = True  # retain evidence even when the step fails validation
         expected = set((COMMON+" kind ms revision "+FRAME+" "+FIELDS[kind]).split())
         require(set(e) == expected, "fields_"+kind)
         for key, v in self._batch.identity(seq).items():
@@ -281,6 +285,7 @@ class Gate:
                 raise Rejection("unconfirmed" if key == "confirmed" else "busy",
                                 status="not_started", freeze=False)
         self._pose = e["pose"]
+        self._independent = e["independent"]
         self._phase = "step"
 
     def _on_step(self, e):
@@ -307,12 +312,16 @@ class Gate:
         reasons = []
         if result == "limit":
             reasons.append("loop_limit")
+        measured = e["independent"][axis] - self._independent[axis]
         if (e["direction"] != (actual > before)-(actual < before)
-                or e["direction"] != (command > before)-(command < before)):
+                or e["direction"] != (command > before)-(command < before)
+                or e["direction"] != (measured > 0)-(measured < 0)
+                or e["direction"] != (-1 if self._index % 2 == 0 else 1)):
             reasons.append("direction_anomaly")
         if reasons:
             raise Rejection(*reasons, status="not_started")
         self._pose = e["pose"]
+        self._independent = e["independent"]
         if result == "correct":
             self._attempts += 1
         else:
@@ -339,10 +348,17 @@ class Gate:
         self._observe(e, self._rest, "rest")
 
     def _observe(self, e, rows, phase):
+        independent = self._start_independent if rows is self._start else self._rest_independent
         rows.append(e["pose"])
+        independent.append(e["independent"])
         reasons = window(rows, phase)
+        other = window(independent, phase)
+        alarm = ("model_alert", "axis_tolerance")
+        # A one-pulse discrepancy must not mask a threshold crossing.
+        reasons.extend("independent_"+reason for reason in other if reason not in reasons)
         if reasons:
-            if reasons[0] in ("model_alert", "axis_tolerance"):
+            reasons.sort(key=lambda r: r.removeprefix("independent_") not in alarm)
+            if reasons[0].removeprefix("independent_") in alarm:
                 raise Rejection(*reasons, status="aborted_protection")
             raise Rejection(*reasons, status="not_started", freeze=False)
 
@@ -385,11 +401,14 @@ class Gate:
         seq = e["seq"]
         credential = None
         if seq % 2:
-            credential = Credential(self._batch, seq, self._resets, tuple(e["pose"]),
+            credential = Credential(self._batch, seq, self._resets, tuple(e["pose"]), tuple(e["independent"]),
                                     t, t+TTL, e["revision"])
         else:
             reasons = [f"pair_gap_{i:03}" for i in (1, 2)
                        if abs(self._first.pose[i]-e["pose"][i]) > 1]
+            reasons.extend(f"independent_pair_gap_{i:03}" for i in (1, 2)
+                           if abs(self._first.independent[i]-e["independent"][i]) > 1
+                           and f"pair_gap_{i:03}" not in reasons)
             if reasons:
                 raise Rejection(*reasons, status="not_started", freeze=False)
         return self._seal("motion_allowed", credential=credential)

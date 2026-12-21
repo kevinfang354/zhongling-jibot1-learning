@@ -316,6 +316,35 @@ class GateTests(unittest.TestCase):
         self.denied(stream(final=p), "axis_tolerance")
         self.denied(stream(final=pose(0,0,11)), "pitch_deviation")
 
+    def test_independent_thresholds_are_not_averaged(self):
+        rows = stream(final=pose(5))
+        for e in rows[-3:]:
+            e["independent"][1] += 1
+        self.denied(rows, "independent_start_window")
+        rows = stream()
+        rows[12]["independent"][0] += 1
+        rows[13]["independent"][0] -= 1
+        self.denied(rows, "independent_rest_unstable")
+        gate = sg.Gate(BATCH)
+        a = stream()
+        run(a, gate)
+        b = next_stream(a, final=pose(0,1))
+        for e in b[-3:]:
+            e["independent"][2] += 1
+        self.assertEqual(run(b, gate).reasons, ("independent_pair_gap_002",))
+
+    def test_reversal_even_with_matching_direction_bit(self):
+        self.denied(stream(elbow=(2005,2003)), "direction_anomaly")
+        a = stream()
+        a[0]["pose"][1] = a[0]["independent"][1] = a[1]["before"][1] = 1930
+        a[1]["direction"] = 1
+        self.denied(a, "direction_anomaly")
+
+    def test_explicit_protection_beats_missing_evidence(self):
+        for kind in ("confirm","step","commit"):
+            r = self.denied([dict(kind=kind, clearance_ok=False)], "clearance_ok_failed")
+            self.assertEqual(r.decision, "aborted_protection")
+
     def test_fixed_seed_corrupted_prefixes(self):
         rng = random.Random(20261222)
         a = [json.dumps(e) for e in stream()]
