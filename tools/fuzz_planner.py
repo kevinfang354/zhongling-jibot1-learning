@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import random
 import sys
+from time import perf_counter
 
 import numpy as np
 
@@ -60,7 +61,7 @@ def ensure(ok, message):
         raise AssertionError(message)
 
 
-def trajectory(points, params, speeds):
+def trajectory(points, params, speeds, chord_hits=None):
     # 加加速度限制针对弧长 S 曲线及其轴向斜率投影，不对离散阶跃做三阶差分。
     _, poses, strokes, _ = sm.prepare_recording(points, params)
     for (a, b), info in zip(strokes, speeds, strict=True):
@@ -75,10 +76,12 @@ def trajectory(points, params, speeds):
         ensure(info["v_ratio"] <= 1.05 and info["a_ratio"] <= 1.05**2, "采样速度或加速度超限")
         audit = dict(low=poses.min(axis=0), high=poses.max(axis=0), chord=np.zeros(6))
         sm._plan_stroke(knots, params, audit)
+        if chord_hits is not None:
+            chord_hits.update({f"{i:03}": float(x) for i, x in enumerate(audit["chord"]) if x > 3+1e-9})
         ensure(np.max(audit["chord"]) <= 3+1e-9, "实际块弦偏差超过 3 P")
 
 
-def inspect(case):
+def inspect(case, details=None):
     points, table = case["points"], case["table"]
     try:
         params = replace(sm.params_for(case["tier"]), bias_gate_p=case["gate"], bias_table=table)
@@ -126,7 +129,13 @@ def inspect(case):
             previous[a], sent[a], ends[a] = p, q, due+ms
     ensure(max(ends) <= info["duration_ms"], "指令晚于计划结束")
     ensure(all(2*abs(v) <= a*dt for v, a, dt in zip(speeds, params.a, widths)), "前馈终点加速度")
-    trajectory(points, params, info["speeds"])
+    hits = {}
+    try:
+        trajectory(points, params, info["speeds"], hits)
+    finally:
+        if details is not None:
+            for axis, dev in hits.items():
+                details[axis] = dict(chord_p=dev, status=info["bias_compensation"]["axes"][axis])
     return fingerprint
 
 
@@ -134,9 +143,9 @@ class Rejected(Exception):
     """仅首次构造参数或规划拒绝属于正常拒绝。"""
 
 
-def outcome(case):
+def outcome(case, details=None):
     try:
-        return "passed", inspect(case)
+        return "passed", inspect(case, details)
     except Rejected as exc:
         return "rejected", str(exc)
     except AssertionError as exc:
@@ -172,15 +181,20 @@ def minimize(case, failure):
 def run(seed, count):
     rng = random.Random(seed)
     counts, reasons, examples = Counter(), Counter(), {}
+    warnings = []
     for i in range(count):
         case = generate(rng)
-        kind, detail = outcome(case)
+        hits = {}
+        kind, detail = outcome(case, hits)
+        if hits:
+            warnings.append(dict(index=i, tier=case["tier"], axes=hits))
         counts[kind] += 1
         if kind != "passed":
             reasons[detail] += 1
         if kind in ("exception", "audit_failed") and detail not in examples:
             examples[detail] = dict(index=i, kind=kind, minimal=minimize(case, (kind, detail)))
-    return dict(seed=seed, count=count, counts=dict(counts), reasons=dict(reasons), examples=examples)
+    return dict(seed=seed, count=count, counts=dict(counts), reasons=dict(reasons), examples=examples,
+                chord_warnings=warnings)
 
 
 def main(argv=None):
@@ -191,8 +205,11 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.count < 1:
         ap.error("count 须为正整数")
+    start = perf_counter()
     result = run(args.seed, args.count)
-    report = json.dumps(result, ensure_ascii=False, indent=2)
+    result["elapsed_s"] = perf_counter()-start
+    summary = {k: v for k, v in result.items() if k != "chord_warnings"}
+    report = json.dumps(summary, ensure_ascii=False, indent=2)
     if args.out:
         save(args.out, result, "# 合成规划复查\n\n```json\n"+report+"\n```\n")
     print(report)

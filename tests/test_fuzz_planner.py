@@ -13,6 +13,11 @@ class Fuzz(unittest.TestCase):
         self.assertGreater(first["counts"]["rejected"], 0)
         self.assertNotIn("exception", first["counts"])
         self.assertEqual(set(first["examples"]), {"实际块弦偏差超过 3 P"})
+        self.assertEqual(len(first["chord_warnings"]), first["counts"]["audit_failed"])
+        hit = first["chord_warnings"][0]
+        self.assertEqual(hit["index"], 2)
+        self.assertEqual(hit["axes"]["000"]["status"], "轨迹超出覆盖")
+        self.assertGreater(hit["axes"]["000"]["chord_p"], 3)
 
     def test_base_merged_chord(self):
         rng = random.Random(20261221)
