@@ -88,6 +88,28 @@ def continuity(a,b):
     return max(abs(x-y) for x,y in zip(a[1:3],b[1:3])) <= 1
 
 
+def screen(rows, phase):
+    """Count historical opportunities only. No safety clearance or rematching."""
+    def observed(r):
+        meta = r.get(phase+"_meta")
+        if not meta or meta["reason"] or max(map(abs,meta["dp"][:2])) > 5:
+            return False
+        if phase == "before":
+            return abs(meta["dp"][2]) <= 10  # single snapshot, stability unknown
+        return not r["gate_reason"] and (phase == "pre" or r["status"] == "completed")
+
+    both, matched = [], []
+    for a,b in zip(rows[::2],rows[1::2]):
+        require(a["pair"] == b["pair"] and a["pos_in_pair"] == 1 and b["pos_in_pair"] == 2,
+                "不允许跨对拼接")
+        if observed(a) and observed(b):
+            both.append(a["pair"])
+            u,v = [r[phase+"_meta"]["dp"][:2] for r in (a,b)]
+            if max(abs(x-y) for x,y in zip(u,v)) <= 1 and a["reset_count"] == b["reset_count"]:
+                matched.append(a["pair"])
+    return dict(singles=sum(map(observed, rows)), both=both, matched=matched)
+
+
 def model(data):
     rows = [r for r in data["rows"] if "pre" in r]
     done = [r for r in rows if r["status"] == "completed"]
@@ -115,6 +137,9 @@ def model(data):
     gates = Counter("both" if abs(a)>5 and abs(b)>5 else "001" if abs(a)>5 else "002" if abs(b)>5 else "inside"
                     for a,b in (r["pre_meta"]["dp"][:2] for r in rows))
     counts = dict(windows=gates, unstable=[r["seq"] for r in rows if not r["stable"]],
+                  screens={k:screen(rows,k) for k in ("before","pre","platform")},
+                  median_alerts=[r["seq"] for r in done if r["endpoint_median_meta"]["reason"]],
+                  hold_missing=[r["seq"] for r in done if not r["hold"]],
                   pre_guard=[r["seq"] for r in rows if r["pre_meta"]["reason"]],
                   hold_saved=sum(bool(r["hold"]) for r in done),
                   pre_distribution=[Counter(r["pre_meta"]["dp"][i] for r in rows) for i in range(2)],

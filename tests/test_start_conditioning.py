@@ -9,6 +9,18 @@ from tools import model_start_conditioning as model
 
 
 class ModelTests(unittest.TestCase):
+    def test_screens_keep_planned_pairs(self):
+        rows = sc.schedule()[:4]
+        for row,x in zip(rows, (0,2,2,4)):
+            row.update(reset_count=1,gate_reason="",pre_meta=dict(reason="",dp=[x,0,-5]))
+        self.assertEqual(model.screen(rows,"pre"), dict(singles=4,both=[1,2],matched=[]))
+        rows[1]["pre_meta"]["dp"][0] = 1
+        self.assertEqual(model.screen(rows,"pre")["matched"], [1])
+        rows[1]["gate_reason"] = "not_stable"
+        self.assertEqual(model.screen(rows,"pre")["matched"], [])
+        with self.assertRaises(ValueError):
+            model.screen(rows[1:3],"pre")
+
     def test_manual_branch(self):
         self.assertEqual(model.policy(1999,2003,2), ("band",None))
         self.assertEqual(model.policy(1999,1994,0), ("correct",2004))
