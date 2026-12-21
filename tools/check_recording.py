@@ -10,11 +10,12 @@ import numpy as np
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE))
 import smooth_motion as sm
+from tools.offline_report import output_path, read_json
 
 
 def read_recording(path):
     try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        data = read_json(path)
     except json.JSONDecodeError as exc:
         raise ValueError(f"录制 JSON 无法解析，第 {exc.lineno} 行") from exc
     if isinstance(data, list):
@@ -23,9 +24,9 @@ def read_recording(path):
         raise ValueError("录制 points 至少需要两个采样点")
     for i, row in enumerate(data["points"]):
         if (not isinstance(row, list) or len(row) != 2 or type(row[0]) not in (int, float)
-                or not math.isfinite(row[0]) or row[0] < 0 or not isinstance(row[1], list)
-                or len(row[1]) != sm.AXES or any(type(x) is not int for x in row[1])):
-            raise ValueError(f"第 {i+1} 点须含非负时间和六轴整数脉冲")
+                or not 0 <= row[0] <= sys.float_info.max or not isinstance(row[1], list)
+                or len(row[1]) != sm.AXES or any(type(x) is not int or not 500 <= x <= 2500 for x in row[1])):
+            raise ValueError(f"第 {i+1} 点须含非负时间和六轴 500–2500 整数脉冲")
     return data
 
 
@@ -113,8 +114,9 @@ def main(argv=None):
         report = dict(source=str(args.recording), **analyze(data["points"], args.spike_p))
         text = json.dumps(report, ensure_ascii=False) if args.json else "\n".join(render(report))
         if args.out:
-            args.out.parent.mkdir(parents=True, exist_ok=True)
-            with args.out.open("x", encoding="utf-8") as f:
+            dest = output_path(args.out)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with dest.open("x", encoding="utf-8") as f:
                 f.write(text + "\n")
         print(text)
         return 0

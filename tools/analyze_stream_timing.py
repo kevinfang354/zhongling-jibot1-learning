@@ -64,9 +64,12 @@ def analyze(index, points, table, gate):
             continue
         tier = run["tier"]
         enabled = run["group"] == "feedforward"
-        info = data.get("smooth_info") or {}
-        require(info.get("profile") == "stream" and info.get("tier") == tier and
-                bool((info.get("bias_compensation") or {}).get("enabled")) == enabled,
+        info = data.get("smooth_info")
+        require(isinstance(info, dict) and isinstance(info.get("params"), dict),
+                f"{path.name} 缺少计划或参数对象")
+        comp = info.get("bias_compensation", {})
+        require(isinstance(tier, str) and info.get("profile") == "stream" and info.get("tier") == tier and
+                isinstance(comp, dict) and comp.get("enabled", False) is enabled,
                 f"{path.name} 计划档位或前馈标记不符")
         if enabled:
             require(info["params"].get("bias_gate_p", 0) == gate, f"{path.name} 门限不符")
@@ -76,8 +79,12 @@ def analyze(index, points, table, gate):
             plans[key] = sm.plan(points, params)
         _, events, rebuilt = plans[key]
         expected = rebuilt["params"].copy()
-        if enabled and gate == 0 and "bias_gate_p" not in info["params"]:
-            expected.pop("bias_gate_p")  # 门控引入前的全量反解档案
+        if enabled:
+            expected_comp = rebuilt["bias_compensation"].copy()
+            if gate == 0 and "bias_gate_p" not in info["params"]:
+                expected.pop("bias_gate_p")  # 门控引入前的全量反解档案
+                expected_comp.pop("gated")
+            require(comp == expected_comp, f"{path.name} 前馈覆盖或门控摘要不符")
         require(all(info.get(k) == rebuilt[k] for k in ("commands", "events", "duration_ms"))
                 and info.get("strokes") == list(map(list, rebuilt["strokes"]))
                 and info.get("params") == expected,

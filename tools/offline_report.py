@@ -12,12 +12,20 @@ def read_json(path):
     return json.loads(Path(path).read_text("utf-8-sig"), object_pairs_hook=unique)
 
 
-def output_dir(path):
-    dest = Path(path).resolve()
+def output_path(path):
+    path = Path(path)
+    if path.drive.startswith("\\\\"):
+        raise ValueError("离线报告不接受网络路径")
+    dest = path.resolve()
     logs = ROOT / "logs"
     temp = Path(tempfile.gettempdir()).resolve()
     if not (logs in dest.parents or (temp in dest.parents and ROOT not in dest.parents and dest != ROOT)):
-        raise ValueError("仅允许写到 logs/ 或系统临时目录下的新目录")
+        raise ValueError("仅允许写到 logs/ 或系统临时目录下的新路径")
+    return dest
+
+
+def output_dir(path):
+    dest = output_path(path)
     dest.mkdir(parents=True, exist_ok=False)
     return dest
 

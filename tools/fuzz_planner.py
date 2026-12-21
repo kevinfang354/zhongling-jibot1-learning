@@ -211,7 +211,10 @@ def main(argv=None):
     summary = {k: v for k, v in result.items() if k != "chord_warnings"}
     report = json.dumps(summary, ensure_ascii=False, indent=2)
     if args.out:
-        save(args.out, result, "# 合成规划复查\n\n```json\n"+report+"\n```\n")
+        try:
+            save(args.out, result, "# 合成规划复查\n\n```json\n"+report+"\n```\n")
+        except (OSError, ValueError) as exc:
+            ap.error(str(exc))
     print(report)
     return int(bool(result["examples"]))
 

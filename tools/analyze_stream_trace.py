@@ -177,7 +177,10 @@ def inputs(patterns, index):
         require(isinstance(rows, list) and rows, "清单须为非空列表")
         for row in rows:
             require(isinstance(row, dict) and isinstance(row.get("file"), str), "清单须含 file")
-            key = (index.parent/row["file"]).resolve()
+            relative = Path(row["file"])
+            require(relative.parts and not relative.anchor and ".." not in relative.parts, "清单须为目录内相对路径")
+            key = (index.parent/relative).resolve()
+            require(index.resolve().parent in key.parents, "清单路径越界")
             require(key not in manifest, "清单文件重复")
             manifest[key] = row
         if not files:
