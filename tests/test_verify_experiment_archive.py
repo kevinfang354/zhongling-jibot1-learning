@@ -33,8 +33,9 @@ class Archive(unittest.TestCase):
                 archive.save(archive.ROOT/"docs/bad", {}, "")
 
     def test_protected_and_tracking(self):
-        for i, name in enumerate(["logs/e3.json", "teach_recording.json", "firmware/app/a", "experiments/E0/x"]):
-            replies = ["logs/.gitkeep\n", "", "", ""]
+        for i, name in enumerate(["logs/e3.json", "teach_recording.json", "firmware/app/a",
+                                  "experiments/E0/x", "logs/committed.json"]):
+            replies = ["logs/.gitkeep\n", "", "", "", ""]
             replies[i] += name
             with patch("subprocess.check_output", side_effect=replies), self.assertRaises(ValueError):
                 archive.repository(archive.ROOT)

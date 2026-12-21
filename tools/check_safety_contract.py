@@ -43,6 +43,8 @@ def symbols(source):
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             names = [node.name]
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)) and isinstance(node.target, ast.Name):
+            names = [node.target.id]
         elif isinstance(node, ast.Assign):
             names = [t.id for t in node.targets if isinstance(t, ast.Name)]
         else:
@@ -85,7 +87,7 @@ def audit(root=ROOT):
         try:
             lines = (root/file).read_text("utf-8").splitlines()
             results[file] = "一致" if any(all(t in line for t in terms) for line in lines) else "未找到说明"
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
             results[file] = str(exc)
     try:
         results["保存的跳轴、夹爪零位与限幅"] = "一致" if settings(root/"twin_settings.json") else "配置不符"

@@ -13,6 +13,6 @@ class Safety(unittest.TestCase):
             return dict(safety.compare(source, base, {"底座": "LIMIT guard"}))["底座"]
         self.assertEqual(status(base+"  # comment"), "一致")
         self.assertIn("未找到实现", status("LIMIT = 300"))
-        for change in (base.replace("300", "299"), base.replace("<", ">"),
+        for change in (base.replace("300", "299"), base.replace("<", ">"), base+"\nLIMIT -= 1",
                        base.replace("if ms", "return\n    if ms"), base+"\ndef guard(ms): pass"):
             self.assertIn("复审", status(change))

@@ -24,9 +24,11 @@ def repository(root):
     def git(*args):
         return subprocess.check_output(["git", "-C", str(root), *args], encoding="utf8").splitlines()
     tracked = set(git("ls-files", "--", "logs")) - {"logs/.gitkeep"}
-    changed = set(git("diff", "--name-only", BASE, "--", *PROTECTED))
-    changed.update(git("diff", "--cached", "--name-only", BASE, "--", *PROTECTED))
+    paths = (*PROTECTED, "logs")
+    changed = set(git("diff", "--name-only", BASE, "--", *paths))
+    changed.update(git("diff", "--cached", "--name-only", BASE, "--", *paths))
     changed.update(git("ls-files", "--others", "--", *PROTECTED))
+    changed.update(git("diff", "--name-only", BASE, "HEAD", "--", *paths))
     require(not tracked and not changed, f"跟踪日志 {sorted(tracked)}，保护路径变化 {sorted(changed)}")
     return [git("rev-parse", "HEAD")[0]]
 
@@ -99,7 +101,7 @@ def verify(root, logs):
             item["actual"] = calculate()
             item["status"] = OK if not expected or item["actual"] == item["document"] else BAD
         except FileNotFoundError as exc:
-            item.update(status=MISSING, reason=str(exc))
+            item.update(status=MISSING if expected else BAD, reason=str(exc))
         except (ValueError, TypeError, KeyError, IndexError, OSError, subprocess.CalledProcessError) as exc:
             item.update(status=BAD, reason=str(exc))
 
