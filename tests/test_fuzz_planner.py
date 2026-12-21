@@ -1,0 +1,32 @@
+import random
+import unittest
+from unittest.mock import patch
+
+from tools import fuzz_planner as fuzz
+
+
+class Fuzz(unittest.TestCase):
+    def test_deterministic(self):
+        first = fuzz.run(20261221, 10)
+        self.assertEqual(first, fuzz.run(20261221, 10))
+        self.assertGreater(first["counts"]["passed"], 0)
+        self.assertGreater(first["counts"]["rejected"], 0)
+        self.assertNotIn("exception", first["counts"])
+        self.assertEqual(set(first["examples"]), {"实际块弦偏差超过 3 P"})
+
+    def test_base_merged_chord(self):
+        rng = random.Random(20261221)
+        for _ in range(3):
+            case = fuzz.generate(rng)
+        failure = fuzz.outcome(case)
+        minimal = fuzz.minimize(case, failure)
+        self.assertEqual(fuzz.outcome(minimal), failure)
+        self.assertEqual(len(minimal["points"]), 2)
+        self.assertEqual(failure, ("audit_failed", "实际块弦偏差超过 3 P"))
+        minimal["table"]["axes"] = {"000": dict(range=[1300, 1600], targets=[1300, 1600],
+                                               bias_pos=[0, 0], bias_neg=[0, 0])}
+        self.assertEqual(fuzz.outcome(minimal), ("rejected", "000 前馈实际块弦偏差超过 3 P"))
+
+    def test_unexpected_error(self):
+        with patch.object(fuzz, "inspect", side_effect=ValueError("复查失败")):
+            self.assertEqual(fuzz.outcome({})[0], "exception")
