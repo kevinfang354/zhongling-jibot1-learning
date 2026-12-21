@@ -65,10 +65,11 @@ def _retime(poses, dt, speed):
 
 def approach_ms(actual, start):
     # Low-speed return to the recorded first pose, using the same duration on all axes.
-    ms = math.ceil(1000 * max(abs(a-b)/rate for a, b, rate in zip(actual, start, RATE)))
+    # Half the rated axis speed keeps the return-to-start sweep gentle for large moves.
+    ms = math.ceil(1000 * max(abs(a-b)/rate for a, b, rate in zip(actual, start, RATE)) / 0.5)
     if ms > 9999:
         raise ValueError("距示教起点太远，请先安全移近起点")
-    return max(1200, ms)
+    return max(1800, ms)
 
 
 
