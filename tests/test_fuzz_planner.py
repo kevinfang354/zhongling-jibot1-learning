@@ -27,6 +27,20 @@ class Fuzz(unittest.TestCase):
                                                bias_pos=[0, 0], bias_neg=[0, 0])}
         self.assertEqual(fuzz.outcome(minimal), ("rejected", "000 前馈实际块弦偏差超过 3 P"))
 
+    def test_chord_before_and_after_merge(self):
+        from tools.reproduce_base_chord import reproduce
+        result = reproduce()
+        self.assertEqual([b["end_ms"] for b in result["grid"]], [366, 652, 958, 1335])
+        self.assertTrue(all(b["chord_p"] < 3 for b in result["grid"][:3]))
+        self.assertGreater(result["grid"][-1]["chord_p"], 3)  # 吸收短尾
+        first, merged, tail = result["blocks"]
+        self.assertEqual((merged["start_ms"], merged["end_ms"]), (366, 958))
+        self.assertAlmostEqual(merged["chord_p"], 3.3041, places=4)
+        self.assertGreater(first["command_error_p"], 3)
+        self.assertEqual(tail["chord_p"], result["grid"][-1]["chord_p"])
+        self.assertTrue(all(c["unchanged"] and c["status"] == "无表" for c in result["controls"]))
+        self.assertEqual(result["covered_rejection"], "000 前馈实际块弦偏差超过 3 P")
+
     def test_unexpected_error(self):
         with patch.object(fuzz, "inspect", side_effect=ValueError("复查失败")):
             self.assertEqual(fuzz.outcome({})[0], "exception")
