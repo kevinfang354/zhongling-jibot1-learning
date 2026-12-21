@@ -59,6 +59,12 @@ def plans(d, b):
     lives = {}
     for g in GROUP.values():
         param = read_json(d/f"params_{g}.json")
+        check = plan["checks"][g]
+        require(check["params_file"] == f"params_{g}.json" and
+                check["sha256"] == manifest[f"params_{g}_sha256"], "参数指纹冲突")
+        for axis in (1,2):
+            require(check[f"axis{axis}"] == [[t,p] for t,frames in events[g]
+                    for a,p,_ in frames if a == axis], "逐轴计划冲突")
         require(param == dict(bias_gate_p=12, bias_table=table.name if g == "full" else "bias_002.json"),
                 "参数来源")
         live = read_json(d/f"live_smooth_{g}.json")
@@ -191,9 +197,13 @@ def check_run(row, r, info, events):
     label = f"001={end[1]} 002={end[2]}"
     require(row["outcome"] == f"first {label} final {label} fix=False spans={max(spans)} resets=1",
             "stdout 终差冲突")
+    endpoint = "示教复现完成，实测减目标 P · "+" ".join(f"{i:03}={e:+d}" for i,e in enumerate(end))
+    summary = r["summary"]
     require(max(spans) <= 3 and r["final_pulses"] == [x["median"] for x in stage.values()]
-            and r["summary"]["residual_first"] == {str(i):v for i,v in enumerate(end)}
-            and r["endpoint"].startswith("示教复现完成") and not row["reason"], "终点冲突")
+            and summary["residual_first"] == summary["residual_final"] == {str(i):v for i,v in enumerate(end)}
+            and summary["endpoint_reads"] == row["reads"] == 18 and not summary["fix_triggered"]
+            and summary["endpoint_spans"] == {str(i):v for i,v in enumerate(spans)}
+            and r["endpoint"] == endpoint and not row["reason"], "终点冲突")
     guard = [x["text"] for x in log if x["text"].startswith("复现终点 · ")]
     meta = hold_guard.metrics(START, [[v+e for v,e in zip(START,start)]])
     row.update(start=start, platform_meta=meta, end=end, spans=spans, stage=stage, late_ms=late,
@@ -204,8 +214,11 @@ def check_run(row, r, info, events):
 
 
 def pair_rows(rows):
+    require(len(rows)%2 == 0, "缺配对计划位")
     pairs = []
     for a,b in zip(rows[::2], rows[1::2]):
+        require(a["pair"] == b["pair"] and a["order"] == b["order"] == a["letter"]+b["letter"]
+                and (a["pos_in_pair"], b["pos_in_pair"]) == (1,2), "同对顺序异常")
         ok = a["status"] == b["status"] == "completed"
         p = dict(pair=a["pair"], order=a["order"], first=a["status"], second=b["status"],
                  readable=ok, eligible=False)
@@ -227,11 +240,13 @@ def previous(b, ref, events):
     out = []
     for item in read_json(b/"run_plan.json"):
         n,g,i = item["seq"],item["group"],item["pair"]
+        require(g in old.GROUPS and type(n) is int and type(i) is int, "上一批身份")
         name = f"run_{n:02}_{g}_p{i:02}.json"
         data = read_json(b/name)
         x = old.audit_run(data, name, START, START, ref["checks"][g], events[g])
         out.append({k:x[k] for k in ("seq","pair","group","time","start","end","resets","warnings")})
-    require(len(out) == 30 and {(x["pair"],x["group"]) for x in out}
+    require(len(out) == 30 and {x["seq"] for x in out} == set(range(1,31))
+            and {(x["pair"],x["group"]) for x in out}
             == {(p,g) for p in range(1,11) for g in old.GROUPS}, "上一批清单")
     return sorted(out, key=lambda x: STAMP(x["time"]))
 
@@ -287,6 +302,8 @@ def analyze(d, b):
                   groups=Counter(r["group"]+"/"+r["status"] for r in rows),
                   reasons=Counter(r["group"]+"/"+r["reason"] for r in rows if r.get("reason")),
                   clean=sum(bool(r.get("clean")) for r in rows),
+                  hold_missing=sum(r.get("hold") == [] for r in rows),
+                  median_alerts=[r["seq"] for r in rows if r.get("endpoint_median_meta",{}).get("reason")],
                   warnings=[r["seq"] for r in rows if r.get("warnings")],
                   readable=[p["pair"] for p in pairs if p["readable"]],
                   eligible=[p["pair"] for p in pairs if p["eligible"]],

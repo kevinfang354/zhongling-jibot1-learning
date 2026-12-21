@@ -89,6 +89,12 @@ class AuditTests(unittest.TestCase):
                        dict(status="failed"),dict(status="unattempted")):
             self.assertFalse(sc.pair_rows([a,dict(b,**change)])[0]["eligible"])
 
+    def test_pair_identity(self):
+        a,b,c = sc.schedule()[:3]
+        for rows in ([a],[b,a],[a,c]):
+            with self.assertRaises(ValueError):
+                sc.pair_rows(rows)
+
     def test_duplicate_keys(self):
         with tempfile.TemporaryDirectory() as root:
             f = Path(root)/"attempts.jsonl"
