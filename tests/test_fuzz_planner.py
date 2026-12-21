@@ -1,7 +1,9 @@
+from dataclasses import replace
 import random
 import unittest
 from unittest.mock import patch
 
+import smooth_motion as sm
 from tools import fuzz_planner as fuzz
 
 
@@ -45,6 +47,20 @@ class Fuzz(unittest.TestCase):
         self.assertEqual(tail["chord_p"], result["grid"][-1]["chord_p"])
         self.assertTrue(all(c["unchanged"] and c["status"] == "无表" for c in result["controls"]))
         self.assertEqual(result["covered_rejection"], "000 前馈实际块弦偏差超过 3 P")
+
+    def test_fragile_deadband_accumulation(self):
+        # seed 20261221，索引 8490。003 跳过 768，下一块 782→761 只有 166 ms。
+        points = [[0, [1500, 1960, 2050, 820, 1500, 1350]],
+                  [250, [1500, 1912, 2050, 757, 1438, 1304]],
+                  [500, [1500, 2007, 2050, 725, 1436, 1295]]]
+        table = dict(schema=1, axes={"005": dict(range=[1190, 1510], targets=[1190, 1510],
+                                                bias_pos=[-1, 1], bias_neg=[3, 4])})
+        for bias in (None, table):
+            cfg = replace(sm.params_for("fragile"), bias_table=bias)
+            with self.assertRaisesRegex(ValueError, "003.*速率"):
+                sm.plan(points, cfg)
+        for tier in ("standard", "degraded"):
+            self.assertTrue(sm.plan(points, tier=tier)[1])
 
     def test_unexpected_error(self):
         with patch.object(fuzz, "inspect", side_effect=ValueError("复查失败")):

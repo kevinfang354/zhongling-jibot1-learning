@@ -699,6 +699,9 @@ def _plan_stroke(knots, params, audit=None):
                     pass
                 else:
                     continue
+            # 死区跳过的位移会积到下一条指令，不能借用已过去的块时长。
+            if abs(delta)*1000 > min(params.v[axis], RATE[axis])*duration:
+                raise ValueError(f"{axis:03} 名义指令块速率超限")
             if audit is not None:
                 # 末块和底座可能合并多个切块，须复核实际块。块内线性叠加端点偏移不改变弦偏差。
                 i, j = (min(len(tt)-1, round(ms/dt_ms)) for ms in (start_ms, end_ms))
