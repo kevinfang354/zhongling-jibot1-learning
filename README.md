@@ -7,6 +7,8 @@
 
 ## 交接验证
 
+离线复算、证据边界、故障排查与 Git bundle 接收步骤见[离线复现与交接手册](docs/离线复现与交接手册.md)。
+
 从仓库根目录执行 `python -m unittest discover -s tests`。0.4.0 交接基线 142 项。补充验证、六轮 E0 回填、报告重算和下一轮 SOP 见 [实验合同](experiments/README.md)。双版本 C 验证见 [固件评审](docs/reviews/002_实验固件.md)。
 
 ## 项目概览
