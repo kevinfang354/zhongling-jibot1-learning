@@ -128,6 +128,8 @@ with record_run(experiment, ipv_reply, settings, points, tags) as tap:
 
 ## 离线复核
 
+运行 `python tools/check_safety_contract.py`，逐项与 Git 中 `ad418f4` 的保护函数和常量比较语法树，另核对保存设置、高度下限取消说明及 E5 暂停条款。缺基线、缺实现、代码变化或配置不符均返回非零。即使是无害重构也须复审。检查范围限于列出的路径，不能证明硬件急停或租约生效。005 的 1500 P 是零位，视觉抓取的闭合上限为 1444 P，平滑端点不补 003 和 005。
+
 - 重建论文表后运行 [check_docs.py](../tools/check_docs.py)。检查仅在临时目录重算，不覆盖实验目录。E1–E6 无归档且无表时列为未比对。
 - 用 [bench_motion.py](../tools/bench_motion.py) 比较同一录制的规划，用 [tune_motion.py](../tools/tune_motion.py) 复查运动窗口，用 [analyze_endpoint.py](../tools/analyze_endpoint.py) 复核补发前后读数。参见[参数手册](../docs/参数手册.md#终点补发逐轴覆盖)。
 - [候选随机回归](../firmware/harness/test_fuzz.py)只在 MinGW 虚拟总线运行，见[注入范围与结果](../docs/reviews/002_实验固件_候选修复.md#随机属性测试)。
