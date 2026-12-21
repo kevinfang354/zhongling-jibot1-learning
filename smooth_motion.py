@@ -219,8 +219,14 @@ def params_dict(params: SmoothParams) -> dict:
 def _check_recording(points) -> tuple[np.ndarray, np.ndarray]:
     if len(points) < 2:
         raise ValueError("示教点不足或速度无效")
-    t = np.asarray([row[0] for row in points], dtype=float)
-    raw = np.asarray([row[1] for row in points], dtype=float)
+    try:
+        times, poses = zip(*points, strict=True)
+        t = np.asarray(times, dtype=float)
+        raw = np.asarray(poses, dtype=float)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("示教点须含时间和六轴脉冲") from exc
+    if t.ndim != 1 or (t < 0).any():
+        raise ValueError("示教时间须为非负标量")
     dt = np.diff(t)
     if (raw.shape != (len(t), AXES) or not np.isfinite(raw).all()
             or not np.isfinite(t).all() or (raw < 500).any() or (raw > 2500).any()
